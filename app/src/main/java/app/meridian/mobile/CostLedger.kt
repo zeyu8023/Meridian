@@ -77,12 +77,20 @@ internal fun validCostCents(value:String):Long{val money=value.trim().toBigDecim
  if(dateOpen&&period.kind=="year")FlowDetailPanel({dateOpen=false},title={Text("选择年度")},body={Column(verticalArrangement=Arrangement.spacedBy(8.dp)){val first=entries.mapNotNull{runCatching{LocalDate.parse(it.optString("date")).year}.getOrNull()}.minOrNull()?:LocalDate.now().year-5;(LocalDate.now().year downTo minOf(first,LocalDate.now().year-5)).forEach{year->CinemaChoice(anchor.year==year,{anchor=anchor.withYear(year);drillPeriod=null;dayFilter=null;dateOpen=false},{Text("${year}年")},Modifier.fillMaxWidth())}}},confirm={CinemaTextButton({dateOpen=false}){Text("完成")}})
  val selected=selectedId?.let{id->entries.firstOrNull{it.optString("id")==id}}
  if(selected!=null)LedgerEntryDetails(selected,{editing=selected},{confirmDelete=selected},{selectedId=null})
- editing?.let{entry->CostEntryEditor(entry,rate,{editing=null}){next->update{current->val list=current.optJSONArray("entries")?.objects().orEmpty();validateTollDuplicate(next,list);current.put("entries",JSONArray(list.filterNot{it.optString("id")==next.optString("id")}+next))};editing=null}}
+ editing?.let{entry->CostEntryEditor(entry,rate,entries,{editing=null}){next->update{current->val list=current.optJSONArray("entries")?.objects().orEmpty();validateTollDuplicate(next,list);val linked=next.safeText("chargeId")
+ if(linked.isNotBlank()&&next.safeText("source")=="manual"){
+  val ignored=current.optJSONArray("ignoredCharges")?:JSONArray()
+  val ignoredId="auto-charge:"+linked
+  if((0 until ignored.length()).none{ignored.optString(it)==ignoredId})ignored.put(ignoredId)
+  current.put("ignoredCharges",ignored)
+ }
+ current.put("entries",JSONArray(replaceLedgerPayment(list,next)))};editing=null}}
   confirmDelete?.let{entry->FlowDetailPanel({confirmDelete=null},title={Text("删除这笔记账？")},body={Text("删除的自动充电记录不会在下次刷新时重复导入。")},confirm={CinemaButton({update{current->val id=entry.optString("id");if(id.startsWith("auto-charge:")){val ignored=current.optJSONArray("ignoredCharges")?:JSONArray();ignored.put(id);current.put("ignoredCharges",ignored)};current.put("entries",JSONArray(current.optJSONArray("entries")?.objects().orEmpty().filterNot{it.optString("id")==id}))};confirmDelete=null;selectedId=null},colors=ButtonDefaults.buttonColors(containerColor=MaterialTheme.colorScheme.error,contentColor=themeOnAccent(MaterialTheme.colorScheme.error))){Text("删除")}},dismiss={CinemaTextButton({confirmDelete=null}){Text("取消")}})}
   if(priceOpen){var value by remember{mutableStateOf(rate)};var enabled by remember{mutableStateOf(auto)};var reprice by remember{mutableStateOf(false)};var error by remember{mutableStateOf("")};FlowDetailPanel({priceOpen=false},title={Text("充电费用估算")},body={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("自动补入充电费用",Modifier.weight(1f));Switch(enabled,{enabled=it})};OutlinedTextField(value,{value=it.take(10)},label={Text("每度电单价 · 元/kWh")},keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Decimal));Text("0表示免费。单价用于新增记录，已有记录保留原单价；手动编辑过的记录不会被自动覆盖。关闭不会删除已有估算。",fontSize=12.sp,color=muted);Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("按新单价重算当前月自动记录",Modifier.weight(1f),fontSize=13.sp);Switch(reprice,{reprice=it})};if((ledger.optJSONArray("ignoredCharges")?.length()?:0)>0)CinemaTextButton({update{it.put("ignoredCharges",JSONArray())};reload++;priceOpen=false}){Text("恢复已忽略的充电记录")};if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)}},confirm={CinemaButton({try{val next=if(enabled||value.isNotBlank())electricityPrice(value).toPlainString()else"";update{it.put("unitPrice",next).put("autoCharge",enabled)};repriceTarget=if(reprice)month else null;reload++;priceOpen=false}catch(e:Exception){error=e.message?:"电价无效"}}){Text("保存设置")}},dismiss={CinemaTextButton({priceOpen=false}){Text("取消")}})}
 }
 internal fun costIcon(id:String)=when(id){"charge"->Icons.Outlined.EvStation;"toll"->Icons.Outlined.Route;"repair"->Icons.Outlined.Build;"maintenance"->Icons.Outlined.Handyman;"accessories"->Icons.Outlined.ShoppingBag;"parking"->Icons.Outlined.LocalParking;"insurance"->Icons.Outlined.Security;"wash"->Icons.Outlined.LocalCarWash;else->Icons.Outlined.ReceiptLong}
-@Composable private fun CostEntryEditor(entry:JSONObject,defaultRate:String,onClose:()->Unit,onSave:(JSONObject)->Unit){
+@Composable private fun CostEntryEditor(entry:JSONObject,defaultRate:String,existing:List<JSONObject>,onClose:()->Unit,onSave:(JSONObject)->Unit){
+ var linkedCharge by remember{mutableStateOf(entry.safeText("chargeId"))}
  var tollQuote by remember{mutableStateOf(entry.optJSONObject("tollEstimate"))}
  var date by remember{mutableStateOf(entry.optString("date",LocalDate.now().toString()))};var amount by remember{mutableStateOf(if(entry.has("cents"))BigDecimal(entry.optLong("cents")).movePointLeft(2).toPlainString()else"")}
  var category by remember{mutableStateOf(if(entry.has("id"))costCategory(entry)else"")};var note by remember{mutableStateOf(if(entry.optString("source")=="charge")""else entry.optString("note"))};var error by remember{mutableStateOf("")};var choosingDate by remember{mutableStateOf(false)}
@@ -107,6 +115,19 @@ internal fun costIcon(id:String)=when(id){"charge"->Icons.Outlined.EvStation;"to
   }
   CinemaOutlineButton({choosingDate=true}){Icon(Icons.Outlined.CalendarMonth,null,Modifier.size(17.dp));Spacer(Modifier.width(5.dp));Text(date)}
   if(choosingDate)FlowDatePicker(runCatching{LocalDate.parse(date)}.getOrDefault(LocalDate.now()),{choosingDate=false}){date=it.toString();choosingDate=false}
+  if(category=="charge"){
+   val candidates=existing.filter{it.safeText("source")=="charge"&&it.safeText("date")==date&&it.safeText("chargeId").isNotBlank()}
+   if(candidates.isNotEmpty()){
+    Text("关联当天充电记录 · 避免重复计费",style=UiType.label,color=ink)
+    Column(verticalArrangement=Arrangement.spacedBy(6.dp)){
+     candidates.forEach{candidate->
+      val chargeId=candidate.safeText("chargeId")
+      CinemaChoice(linkedCharge==chargeId,{linkedCharge=if(linkedCharge==chargeId)""else chargeId},{Text(numberText(candidate.number("energyKwh"))+" kWh · 估算 ¥ "+numberText(candidate.optLong("cents")/100.0,2))})
+     }
+    }
+    Text("保存后以本笔费用替代关联的自动估算，原充电记录不受影响。",style=UiType.metadata,color=muted)
+   }
+  }
   if(costNoteOptions(category).isNotEmpty()){Text("常用备注 · 可多选",fontSize=13.sp,color=muted);FlowRow(horizontalArrangement=Arrangement.spacedBy(7.dp),verticalArrangement=Arrangement.spacedBy(7.dp)){costNoteOptions(category).forEach{label->CinemaChoice(label in tags,{tags=if(label in tags)tags-label else tags+label},{Text(label)})}}}
   ledgerFields(category).forEach{field->OutlinedTextField(detailValues[field.key].orEmpty(),{detailValues[field.key]=it.take(160);if(category=="toll")tollQuote=null},Modifier.fillMaxWidth(),label={Text(field.label+"（可选）")},keyboardOptions=KeyboardOptions(keyboardType=if(field.numeric)KeyboardType.Decimal else KeyboardType.Text))}
   OutlinedTextField(note,{note=it.take(300)},Modifier.fillMaxWidth(),label={Text("补充备注（可选）")});if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
@@ -119,6 +140,7 @@ internal fun costIcon(id:String)=when(id){"charge"->Icons.Outlined.EvStation;"to
   val details=JSONObject();ledgerFields(category).forEach{field->detailValues[field.key]?.trim()?.takeIf{it.isNotBlank()}?.let{details.put(field.key,it)}};next.put("details",details).put("createdAt",entry.optLong("createdAt",System.currentTimeMillis()))
   if(category=="toll")tollQuote?.let{quote->next.put("tollEstimate",JSONObject(quote.toString())).put("source",if(quote.optLong("payableCents",-1)==cents)"toll-estimate"else"manual")}
   if(category=="charge"&&price!=null){next.put("unitPrice",price.toPlainString()).put("chargeBasis",if(byEnergy)"energy"else"cost");val kwh=if(byEnergy)validChargeEnergy(energy)else estimatedChargeKwh(cents,price);if(kwh!=null)next.put("energyKwh",kwh.toDouble())}
+  if(category=="charge"&&linkedCharge.isNotBlank())next.put("chargeId",linkedCharge)
   onSave(next)
  }catch(e:Exception){error=e.message?:"请检查输入"}}){Text("保存")}},dismiss={CinemaTextButton(onClose){Text("取消")}})
 

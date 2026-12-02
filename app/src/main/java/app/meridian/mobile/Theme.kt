@@ -37,9 +37,14 @@ internal fun readableTint(tint:Color,background:Color):Color{
  for(step in 1..20){val candidate=androidx.compose.ui.graphics.lerp(tint,target,step/20f);if(contrast(candidate)>=4.5f)return candidate}
  return target
 }
+internal fun legiblePalette(p:MeridianPalette):MeridianPalette {
+ val backgrounds=(listOf(p.surface,p.wash)+p.background).distinct()
+ val secondary=backgrounds.fold(p.secondary){text,bg->readableTint(text,bg)}
+ return p.copy(secondary=secondary)
+}
 @Composable fun MeridianTheme(mode:String,options:AppearanceOptions=AppearanceOptions(),colorTheme:String="pearl",onColorTheme:(String)->Unit={},content:@Composable ()->Unit){
  val dark=when(mode){"dark"->true;"light"->false;else->isSystemInDarkTheme()}
- val p=applicationPalette(colorTheme,(if(dark)DarkPalette else LightPalette).copy(accent=if(dark&&options.accent==1)Color.White else flowAccentColors[options.accent],cardMaterial=if(dark)CardMaterial(0f,0f,.7f)else CardMaterial()))
+ val p=legiblePalette(applicationPalette(colorTheme,(if(dark)DarkPalette else LightPalette).copy(accent=if(dark&&options.accent==1)Color.White else flowAccentColors[options.accent],cardMaterial=if(dark)CardMaterial(0f,0f,.7f)else CardMaterial())))
  val density=LocalDensity.current
  val policy=MotionPolicy(if(android.animation.ValueAnimator.areAnimatorsEnabled())options.motionMode else "off")
  val view=LocalView.current

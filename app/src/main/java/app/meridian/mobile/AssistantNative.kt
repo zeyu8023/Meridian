@@ -34,7 +34,7 @@ private data class PendingAssistantImage(val id:String,val name:String,val thumb
  val composerInset=with(LocalDensity.current){composerHeight.toDp()}
  val assistantGlass=remember{dev.chrisbanes.haze.HazeState()}
  val memory=remember(carId){api.chats.getOrPut(carId.toString()){ChatMemory()}}
- var conversation by memory.conversation;val messages=memory.messages;val metadata=memory.metadata
+ var conversation by memory.conversation;var conversationSource by remember{mutableStateOf("")};val messages=memory.messages;val metadata=memory.metadata
  var input by remember(carId){mutableStateOf("")};var sending by remember{mutableStateOf(false)};var status by remember{mutableStateOf("")};var failed by remember{mutableStateOf(false)}
  var historyOpen by remember{mutableStateOf(false)};var history by remember{mutableStateOf<JSONArray?>(null)};var historyBusy by remember{mutableStateOf(false)};var historyError by remember{mutableStateOf("")}
  var job by remember{mutableStateOf<Job?>(null)};var welcomeJob by remember{mutableStateOf<Job?>(null)};var welcome by remember{mutableStateOf("")};var welcomeOptions by remember{mutableStateOf<JSONArray?>(null)};var welcomeRevision by remember{mutableIntStateOf(0)}
@@ -57,7 +57,7 @@ private data class PendingAssistantImage(val id:String,val name:String,val thumb
  }
 
  fun clearAttachments(){uploads.values.toList().forEach{it.cancel()};uploads.clear();attachments.clear()}
- fun newConversation(){job?.cancel();welcomeJob?.cancel();api.stopStream();conversation="";messages.clear();metadata.clear();memory.localImages.clear();memory.bootstrapToken="";sending=false;input="";status="";clearAttachments();welcomeRevision++}
+ fun newConversation(){job?.cancel();welcomeJob?.cancel();api.stopStream();conversation="";conversationSource="";messages.clear();metadata.clear();memory.localImages.clear();memory.bootstrapToken="";sending=false;input="";status="";clearAttachments();welcomeRevision++}
  DisposableEffect(carId){onDispose{job?.cancel();welcomeJob?.cancel();uploads.values.toList().forEach{it.cancel()};api.stopStream()}}
  LaunchedEffect(carId,welcomeRevision){if(conversation.isNotBlank()||messages.isNotEmpty())return@LaunchedEffect
   welcome="";welcomeOptions=null
@@ -103,13 +103,14 @@ private data class PendingAssistantImage(val id:String,val name:String,val thumb
   if(history?.length()==0&&!historyBusy)Text("还没有历史会话",fontSize=13.sp,color=muted)
   history?.objects()?.forEach{entry->Panel{
    Text(entry.safeText("title","新会话"),fontSize=14.sp,color=ink)
+   assistantSourceLabel(entry.safeText("source"))?.let{Text("创建来源 · "+it,style=UiType.metadata,color=muted)}
    Text(prettyTime(entry.safeText("lastMessageAt",entry.safeText("created"))),fontSize=11.sp,color=muted)
    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
     CinemaOutlineButton({action.run{
      val id=entry.safeText("conversationId");val restored=api.call("/car/assistant/conversation/detail",JSONObject().put("conversationId",id)).optJSONObject("data")?:throw Exception("未获得会话")
      welcomeJob?.cancel();api.stopStream();welcomeJob?.join();messages.clear();metadata.clear();memory.localImages.clear()
      restored.optJSONArray("messages")?.objects()?.forEachIndexed{i,m->messages.add((if(m.safeText("role").equals("USER",true))"user"else"assistant") to m.safeText("content"));metadata[i]=m}
-     conversation=id;historyOpen=false;status=""
+     conversation=id;conversationSource=restored.safeText("source",entry.safeText("source"));historyOpen=false;status=""
     }},Modifier.weight(1f),enabled=!action.busy&&!sending){Text("打开会话")}
     CinemaTextButton({pending=ServerConfirmation("删除会话","永久删除“${entry.safeText("title","新会话")}”及其聊天记录。"){
      val id=entry.safeText("conversationId");api.call("/car/assistant/conversation/delete",JSONObject().put("conversationId",id));if(conversation==id)newConversation();loadHistory()
@@ -135,9 +136,11 @@ private data class PendingAssistantImage(val id:String,val name:String,val thumb
    }
    messages.forEachIndexed{i,(role,text)->
     if(text.isNotBlank())ChatBubble(role,text,account,api.base)
+    if(i==0)assistantSourceLabel(conversationSource)?.let{Text("会话创建来源 · "+it,style=UiType.metadata,color=muted)}
     if(role!="user"&&text.isNotBlank())AssistantEvidence(api,metadata[i]?:JSONObject())
     memory.localImages[i]?.forEach{image->Image(image,"发送的图片",Modifier.fillMaxWidth(.7f).heightIn(max=180.dp).clip(RoundedCornerShape(16.dp)))}
     metadata[i]?.let{m->
+     assistantSourceLabel(m.safeText("source"))?.let{Text("调用来源 · "+it,style=UiType.metadata,color=muted)}
      if(m.optBoolean("mediaPending"))FlowLoading(label="正在准备图片…")
      m.optJSONArray("media")?.takeIf{it.length()>0}?.let{AssistantMediaGallery(api,conversation,it)}
      m.optJSONArray("options")?.objects()?.map{it.safeText("text")}?.filter{it.isNotBlank()}?.let{AssistantSuggestions(it){input=it}}

@@ -62,7 +62,8 @@ import java.io.File
 }
 
 @Composable fun AboutPage(onBack:()->Unit){
- val context=LocalContext.current;var credits by remember{mutableStateOf(false)}
+ val context=LocalContext.current;var credits by remember{mutableStateOf(false)};var updates by remember{mutableStateOf(false)}
+ if(updates)AppUpdatesPage{updates=false}
  if(credits)FullscreenDataPage("开源与设计致谢",{credits=false}){Panel{Text("小米 EV Mate · 车辆数据服务");Text("流影 · 玻璃材质与控件设计");Text("Jetpack Compose · Haze · Markwon · osmdroid",fontSize=13.sp,color=muted);Text("地图边界与底图来源见地图页面标注。",fontSize=12.sp,color=muted)}}
  ImmersiveScrollingPage("关于 Meridian",onBack){
   Column(Modifier.fillMaxWidth().padding(vertical=28.dp),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.spacedBy(12.dp)){
@@ -72,7 +73,8 @@ import java.io.File
    Text(BuildConfig.VERSION_NAME,fontSize=11.sp,color=muted,modifier=Modifier.background(softWash,CircleShape).padding(horizontal=14.dp,vertical=6.dp))
   }
   Panel{SectionTitle("与你的爱车，一路同行",Icons.Outlined.Route);Text("车辆状态、旅途记录、补能与能耗洞察，以更清晰的方式呈现每一次出发。",fontSize=14.sp,lineHeight=23.sp,color=muted)}
-  Panel{SettingsEntry(Icons.Outlined.FavoriteBorder,"开源与设计致谢","感谢每一份构建体验的贡献"){credits=true};HorizontalDivider(color=glassEdge);SettingsEntry(Icons.Outlined.Code,"项目主页","Xiaomi EV Mate"){context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/Ponyix/xiaomiev-mate")))}}
+  Panel{SettingsEntry(Icons.Outlined.SystemUpdate,"检查更新与更新日志","当前版本 "+BuildConfig.VERSION_NAME){updates=true}}
+  Panel{SettingsEntry(Icons.Outlined.FavoriteBorder,"开源与设计致谢","感谢每一份构建体验的贡献"){credits=true};HorizontalDivider(color=glassEdge);SettingsEntry(Icons.Outlined.Code,"项目主页","Meridian · GitHub"){context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse(APP_REPOSITORY)))};HorizontalDivider(color=glassEdge);SettingsEntry(Icons.Outlined.Storage,"前置服务","Xiaomi EV Mate"){context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,android.net.Uri.parse("https://github.com/Ponyix/xiaomiev-mate")))}}
   Panel{SectionTitle("隐私与本机数据",Icons.Outlined.Shield);Text("登录凭据由系统密钥加密保存在本机。头像仅保存在此设备。分享行程前，可选择隐藏地址、轨迹和精确时间。",fontSize=13.sp,lineHeight=22.sp,color=muted)}
   Text("Meridian · 让旅途留下值得回看的细节",fontSize=11.sp,color=muted,modifier=Modifier.align(Alignment.CenterHorizontally).padding(vertical=22.dp))
  }

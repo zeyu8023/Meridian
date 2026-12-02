@@ -9,4 +9,12 @@ class ReportShareSizeTest{
  @Test fun compactPrioritizesPeriodMileageOverLifetime(){val values=listOf(HomeMetricValue("累计总里程","999","km","累计指标"),HomeMetricValue("本期里程","12","km","周期"));assertEquals("本期里程",shareReportContent(values,emptyList(),false).metrics.first().label)}
  @Test fun unavailableValuesAreOmitted(){assertTrue(shareReportContent(listOf(HomeMetricValue("里程","—","km")),emptyList(),true).metrics.isEmpty())}
  @Test fun compactIncludesDifferentFamiliesBeforeMileageVariants(){val values=(1..8).map{HomeMetricValue("里程$it","$it","km")}+listOf(HomeMetricValue("平均能耗","12","kWh/100km"),HomeMetricValue("驾驶时长","2","小时"));val labels=shareReportContent(values,emptyList(),false).metrics.map{it.label};assertTrue(labels.contains("平均能耗"));assertTrue(labels.contains("驾驶时长"));assertEquals(6,labels.size)}
+ @Test fun compactKeepsExpenseAndPerKilometreCost() {
+  val values=(1..8).map{HomeMetricValue("里程$it","$it","km")}+
+   listOf(HomeMetricValue("已记支出","123.45","元"),HomeMetricValue("每公里已记费用","0.23","元/km"))
+  val selected=shareReportContent(values,emptyList(),false).metrics
+  assertEquals(6,selected.size)
+  assertTrue(selected.any{it.label=="已记支出"})
+  assertTrue(selected.any{it.label=="每公里已记费用"})
+ }
 }

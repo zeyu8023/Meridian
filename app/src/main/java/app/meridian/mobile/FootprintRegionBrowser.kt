@@ -48,7 +48,7 @@ internal fun regionTripFilters(base:JSONObject,level:String,row:JSONObject,provi
    Row(Modifier.fillMaxWidth().clickable{try{selected=regionTripFilters(base,level,row,province,city);selectionError=""}catch(e:Exception){selectionError=e.message?:"无法读取区域行程"}},verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
     Text("${(page-1)*20+i+1}",fontSize=22.sp,color=accent)
     Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){
-     Text(row.safeText("name"),fontSize=16.sp,color=ink)
+     Text(if(PrivacyMode.enabled&&level=="DISTRICT")"区县 *****"else row.safeText("name"),fontSize=16.sp,color=ink)
      Text("到访 "+row.safeText("visitTripCount","—")+" 次",fontSize=12.sp,color=muted)
      Text("最近 "+prettyTime(row.safeText("lastVisitTime")),fontSize=11.sp,color=muted)
      row.safeText("firstVisitTime").takeIf{it.isNotBlank()}?.let{Text("首次 "+prettyTime(it),fontSize=11.sp,color=muted)}
@@ -66,13 +66,13 @@ internal fun regionTripFilters(base:JSONObject,level:String,row:JSONObject,provi
  var detail by remember{mutableStateOf<JSONObject?>(null)};val action=rememberServerAction()
  LaunchedEffect(page,retry){loading=true;error="";data=null;try{data=api.call("/car/trip/get",JSONObject(filters.toString()).put("pageNum",page).put("pageSize",10)).optJSONObject("data")}catch(e:Exception){if(e is CancellationException)throw e;error=e.message?:"行程读取失败"}finally{loading=false}}
  FullscreenDataPage("区域关联行程",onClose){
-  Text(listOf("provinceName","cityName","districtName").map{filters.safeText(it)}.filter{it.isNotBlank()}.joinToString(" · "),fontSize=13.sp,color=muted)
+  Text(listOf("provinceName","cityName","districtName").map{key->filters.safeText(key).let{if(PrivacyMode.enabled&&key=="districtName"&&it.isNotBlank())"*****"else it}}.filter{it.isNotBlank()}.joinToString(" · "),fontSize=13.sp,color=muted)
   if(loading)FlowLoading()
   if(error.isNotBlank()){Text(error,fontSize=12.sp,color=MaterialTheme.colorScheme.error);CinemaOutlineButton({retry++}){Text("重试")}}
   ServerNotice(action)
   val rows=data?.optJSONArray("list")?.objects().orEmpty()
   if(rows.isEmpty()&&!loading&&error.isBlank())Text("当前范围暂无关联行程",color=muted)
-  rows.forEach{row->ActionPanel(prettyTime(row.safeText("tripStartTime")),Icons.Outlined.Route,{action.run{detail=api.call("/car/trip/getDetail",JSONObject().put("tripId",row.get("id"))).optJSONObject("data")}}){Text(row.safeText("startLocation","出发地")+" → "+row.safeText("endLocation","目的地"),fontSize=13.sp,color=ink);Text(homeValue(row.number("drivingMileage")?.div(1000))+" km",fontSize=12.sp,color=muted)}}
+  rows.forEach{row->ActionPanel(prettyTime(row.safeText("tripStartTime")),Icons.Outlined.Route,{action.run{detail=api.call("/car/trip/getDetail",JSONObject().put("tripId",row.get("id"))).optJSONObject("data")}}){Text(privateRouteLabel(row.safeText("startLocation","出发地")+" → "+row.safeText("endLocation","目的地")),fontSize=13.sp,color=ink);Text(homeValue(row.number("drivingMileage")?.div(1000))+" km",fontSize=12.sp,color=muted)}}
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){CinemaOutlineButton({page--},Modifier.weight(1f),enabled=page>1&&!loading){Text("上一页")};CinemaOutlineButton({page++},Modifier.weight(1f),enabled=!loading&&footprintHasNext(data,page)){Text("下一页")}}
  }
  detail?.let{TripDetailPage(api,it){detail=null}}

@@ -76,4 +76,4 @@ internal fun homeDropTarget(pointer:Offset,dragged:String,ids:List<String>,bound
   }}
  }
 }
-internal fun homeCardTitle(id:String)=mapOf("vehicle" to "爱车展示","range" to "电量与续航","summary" to "30天摘要","condition" to "车况","ledger" to "用车账单","sentry" to "哨兵模式","temperature" to "车内温度","brief" to "今日概览","recentTrip" to "最近行程","recentCharge" to "最近充电","analysis" to "综合分析","trends" to "行车趋势","driving" to "驾驶方式","energyTrend" to "完整行车趋势","efficiency" to "能效分布","time" to "驾驶时段","comparison" to "周期对比","dailyAverage" to "日均驾驶","charging" to "实时充电","history" to "车况历史","report" to "月度报告")[id]?:id
+internal fun homeCardTitle(id:String)=mapOf("tyres" to "四轮胎压","vehicle" to "爱车展示","range" to "电量与续航","summary" to "30天摘要","condition" to "车况","ledger" to "用车账单","sentry" to "哨兵模式","temperature" to "车内温度","brief" to "今日概览","recentTrip" to "最近行程","recentCharge" to "最近充电","analysis" to "综合分析","trends" to "行车趋势","driving" to "驾驶方式","energyTrend" to "完整行车趋势","efficiency" to "能效分布","time" to "驾驶时段","comparison" to "周期对比","dailyAverage" to "日均驾驶","charging" to "实时充电","history" to "车况历史","report" to "月度报告")[id]?:id

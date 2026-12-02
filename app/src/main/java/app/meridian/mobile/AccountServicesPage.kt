@@ -87,9 +87,9 @@ import java.time.*
   expiry?.let{CinemaOutlineButton({calendar=true},Modifier.fillMaxWidth()){Text("到期日期 · $it")};OutlinedTextField(time,{time=it},label={Text("到期时间 · HH:mm")},singleLine=true)}
   ServerNotice(action)
  }},confirm={CinemaButton({action.run{
-  require(name.isNotBlank()){"请填写用途名称"};val body=JSONObject().put("name",name.trim())
+  require(name.isNotBlank()){"请填写用途名称"};val body=apiKeyCreateBody(name.trim(),"vehicle:read assistant:chat")
   expiry?.let{val at=it.atTime(LocalTime.parse(time));require(at.isAfter(LocalDateTime.now())){"到期时间需晚于当前时间"};body.put("expiresAt",at.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")))}
-  secret=api.call("/user/api-key/create",body).optJSONObject("data")?.safeText("apiKey").orEmpty();require(secret.isNotBlank()){"服务未返回完整密钥，请关闭后刷新列表，避免重复创建"};creating=false;reload++
+  secret=api.call("/user/api-key/create",body).optJSONObject("data")?.safeText("apiKey").orEmpty();require(secret.isNotBlank()){"服务未返回完整密钥，请关闭后刷新列表，避免重复创建"};creating=false;keys=api.call("/user/api-key/list").optJSONArray("data")?:JSONArray()
  }},enabled=!action.busy&&name.isNotBlank()){Text("创建密钥")}})
  if(calendar)FlowDatePicker(expiry?:LocalDate.now().plusDays(30),{calendar=false},latest=LocalDate.now().plusYears(20),earliest=LocalDate.now()){expiry=it;calendar=false}
  if(secret.isNotBlank())FlowDetailPanel({secret=""},title={Text("请保存访问密钥")},body={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){

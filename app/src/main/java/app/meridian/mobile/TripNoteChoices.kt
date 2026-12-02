@@ -50,9 +50,8 @@ internal fun composeTripNote(choices:List<String>,extra:String)=listOf(normalize
 @Composable internal fun NoteChoiceChip(label:String,selected:Boolean,enabled:Boolean=true,onClick:()->Unit){
  val shape=RoundedCornerShape(13.dp);val source=remember{MutableInteractionSource()}
  val tint=if(selected)readableTint(accent,glassWhite)else ink
- Box(Modifier.heightIn(min=44.dp).motionPress(source).clip(shape).toggleable(selected,enabled=enabled,role=Role.Checkbox,interactionSource=source,indication=null,onValueChange={onClick()}).then(if(!enabled)Modifier.background(softWash)else Modifier)){
-  SharedGlassControl(shape,Modifier.matchParentSize(),if(selected)accent.copy(alpha=.16f)else androidx.compose.ui.graphics.Color.Transparent)
-  Row(Modifier.border(if(selected)1.dp else .6.dp,if(selected)accent.copy(alpha=.5f)else glassEdge,shape).padding(horizontal=11.dp,vertical=11.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
+ Box(Modifier.heightIn(min=44.dp).motionPress(source).clip(shape).background(if(selected)accent.copy(alpha=.12f)else softWash).border(if(selected)1.dp else .6.dp,if(selected)accent.copy(alpha=.45f)else glassEdge,shape).toggleable(selected,enabled=enabled,role=Role.Checkbox,interactionSource=source,indication=null,onValueChange={onClick()})){
+  Row(Modifier.heightIn(min=44.dp).padding(horizontal=11.dp,vertical=10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){
    if(selected)Icon(Icons.Outlined.Check,null,Modifier.size(14.dp),tint=tint)
    Text(label,style=UiType.metadata,color=tint.copy(alpha=if(enabled)1f else .4f))
   }

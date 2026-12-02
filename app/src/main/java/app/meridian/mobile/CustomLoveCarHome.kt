@@ -34,6 +34,8 @@ import org.json.*
  fun openRecord(row:JSONObject?,charge:Boolean){if(editing)return;if(row==null){onOpen(if(charge)"充电记录"else"行程记录",if(charge)"/app/charge"else"/app/trips");return};scope.launch{busy=true;issue="";try{val key=if(charge)"recordId"else"tripId";val id=row.opt(key)?:row.opt("id")?:throw Exception("记录缺少编号");val detail=api.call(if(charge)"/car/charge/detail"else"/car/trip/getDetail",JSONObject().put(key,id)).optJSONObject("data")?:throw Exception("暂无详情数据");record=charge to detail}catch(e:Exception){if(e is CancellationException)throw e;issue=e.message?:"详情读取失败"}finally{busy=false}}}
  val state=when{o.number("speed")?.let{it>0}==true->numberText(o.number("speed"))+" km/h";o.optInt("chargeState") in listOf(1,2)->"充电中";o.optInt("chargeState")==3->"充电完成";o.safeText("carMode").isNotBlank()&&o.safeText("carMode")!in listOf("不可用","正常模式")->o.safeText("carMode");o.has("speed")||o.has("chargeState")->"已停放";else->"状态待更新"}
  val recent=o.optJSONObject("latestTrip")?:d.optJSONObject("latestTrip");val charge=o.optJSONObject("latestCharge")?:d.optJSONObject("latestCharge")
+ var tyresOpen by remember(api.base,api.accountScope,carId){mutableStateOf(false)}
+ if(tyresOpen)TyrePressurePage(api,car.get("id"),o){tyresOpen=false}
  val active=homeCardIds.filter{it !in hidden}.filter{when(it){"charging"->o.optInt("chargeState") in listOf(1,2);"efficiency"->d.optJSONObject("energyDistribution")!=null;"time","dailyAverage"->d.optJSONObject("timeDistribution")!=null;"comparison"->d.optJSONObject("energyComparison")!=null;else->true}}
  CompositionLocalProvider(LocalReferenceHome provides true){
   var appliedReset by remember{mutableIntStateOf(resetRequest)}
@@ -43,7 +45,8 @@ import org.json.*
   if(issue.isNotBlank())Text(issue,fontSize=13.sp,color=MaterialTheme.colorScheme.error)
   EditableHomeGrid(active,order,editing,scroll,{from,to->order=moveHomeCard(order,from,to)},onDragging,save,onRemove={id->hidden=hidden+id;store.saveHidden(api.base,carId,hidden)}){id->
    CompositionLocalProvider(LocalHomeCardTint provides homeCardTint(theme,id),LocalPalette provides homeCardPalette(theme,id,LocalPalette.current)){when(id){
-    "vehicle"->VehicleStudio(car)
+    "vehicle"->VehicleStudio(car){if(!editing)tyresOpen=true}
+   "tyres"->TyrePressurePanel(api,car.get("id"),o,refreshRequest=responseSyncTime(d))
     "range"->ReferenceCard{
      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
       Row(Modifier.weight(1f),verticalAlignment=Alignment.Bottom){Text(homeValue(o.opt("remainingRange")),fontSize=40.sp,lineHeight=46.sp,fontWeight=FontWeight.Medium,letterSpacing=(-1).sp);Text("km",fontSize=16.sp,modifier=Modifier.padding(start=4.dp,bottom=5.dp))}
@@ -57,7 +60,7 @@ import org.json.*
      Row(Modifier.weight(1f).cardClick(enabled=!editing){onOpen("近30天用车","/app/energy?view=overview")},verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){Text("近30天",fontSize=11.sp,color=muted);Text(homeValue(o.opt("recent30Mileage"))+" km",fontSize=14.sp,fontWeight=FontWeight.Medium)}
      Box(Modifier.width(.6.dp).height(18.dp).background(glassEdge));Icon(Icons.Outlined.Schedule,null,Modifier.size(15.dp),tint=muted);Text(o.number("recent30DrivingDurationMs")?.let{durationText(it.toLong())}?:"—",fontSize=13.sp,fontWeight=FontWeight.Medium)
     }}
-    "condition"->Box(Modifier.fillMaxWidth().cardClick(enabled=!editing){onHealth()}){ReferenceCard{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){Icon(Icons.Outlined.HealthAndSafety,null,Modifier.size(17.dp),tint=accent);Text("车况",Modifier.weight(1f),fontSize=13.sp,fontWeight=FontWeight.Medium);Icon(Icons.Outlined.ChevronRight,null,Modifier.size(14.dp),tint=muted)};Text(state,fontSize=23.sp,fontWeight=FontWeight.SemiBold);Text("车辆当前状态",fontSize=11.sp,color=muted);Text("查看完整车况",fontSize=12.sp,color=accent)}}
+    "condition"->Box(Modifier.fillMaxWidth().cardClick(enabled=!editing){onHealth()}){ReferenceCard{Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){Icon(Icons.Outlined.HealthAndSafety,null,Modifier.size(17.dp),tint=accent);Text("车况",Modifier.weight(1f),fontSize=13.sp,fontWeight=FontWeight.Medium);Icon(Icons.Outlined.ChevronRight,null,Modifier.size(14.dp),tint=muted)};Text(state,fontSize=23.sp,fontWeight=FontWeight.SemiBold);HomeOdometer(api,car.get("id"),o,car,responseSyncTime(d));Text("查看完整车况",fontSize=12.sp,color=accent)}}
     "ledger"->HomeLedgerCard(api,carId,!editing){onOpen("用车账单","/app/ledger")}
     "sentry"->CompactStatus("哨兵",o.safeText("sentrySwitch","暂无数据"),Icons.Outlined.Security,Modifier.fillMaxWidth()){if(!editing)onOpen("哨兵 · 远程查看","/app/sentry")}
     "temperature"->CompactStatus("车内",homeValue(o.opt("insideTemp"))+if(o.number("insideTemp")!=null)"°C"else"",Icons.Outlined.Thermostat,Modifier.fillMaxWidth(),null)

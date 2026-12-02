@@ -13,9 +13,31 @@ import org.json.*
 import java.time.LocalDate
 
 /** Reads the same date range as records, independently of the home summary. */
-@Composable internal fun DailyTripsPage(api:Api,carId:Any,date:LocalDate,metrics:JSONArray,onClose:()->Unit){
+@Composable internal fun DailyTripsPage(api:Api,carId:Any,date:LocalDate,metrics:JSONArray,showReport:Boolean=true,onClose:()->Unit){
  val scope=rememberCoroutineScope()
  val trips=remember(carId,date){mutableStateListOf<JSONObject>()}
+ var charges by remember(carId,date){mutableStateOf(emptyList<JSONObject>())}
+ var chargeDetail by remember(carId,date){mutableStateOf<JSONObject?>(null)}
+ var chargePage by remember(carId,date){mutableIntStateOf(1)}
+ var chargeBusy by remember(carId,date){mutableStateOf(false)}
+ var chargeMore by remember(carId,date){mutableStateOf(true)}
+ var chargeError by remember(carId,date){mutableStateOf("")}
+ suspend fun loadCharges(){
+  if(chargeBusy||!chargeMore)return
+  chargeBusy=true
+  chargeError=""
+  try {
+   val spec=recordReadSpec(carId,true,chargePage,"desc","","all","",-1,date to date)
+   val response=api.call(spec.path,spec.body)
+   val batch=recordRows(response)?.objects()?:error("充电记录格式无效")
+   val matched=batch.filter{chartDate(it.safeText("startTime",it.safeText("chargeStartTime")))==date}
+   charges=charges+matched
+   chargeMore=batch.isNotEmpty()&&matched.size==batch.size&&energyPageHasMore(response,batch.size,chargePage*20)
+   chargePage++
+  } catch(e:CancellationException){throw e}
+  catch(_:Exception){chargeError="当天充电记录读取失败"}
+  finally{chargeBusy=false}
+ }
  var page by remember(carId,date){mutableIntStateOf(1)}
  var busy by remember(carId,date){mutableStateOf(false)}
  var more by remember(carId,date){mutableStateOf(true)}
@@ -38,15 +60,15 @@ import java.time.LocalDate
   }catch(e:CancellationException){throw e}catch(_:Exception){error="当天行程读取失败，请重试"}finally{busy=false}
  }
  LaunchedEffect(carId,date){load()}
- FullscreenDataPage("${date.monthValue}月${date.dayOfMonth}日 · 全部行程",onClose){
-  Panel{SectionTitle("当日概况",Icons.Outlined.Today);HomeMetricTiles(metrics.objects().map{dailyBriefMetric(it,date==LocalDate.now())})}
-  if(trips.isNotEmpty()){
-   val chronological=trips.reversed()
-   val distance=chronological.mapNotNull{trip->tripDistance(trip)?.let{ChartSample(shortTime(trip.safeText("tripStartTime")),it)}}
-   if(distance.size>=2)InteractiveTrend("单次行程里程","km",distance)
+ LaunchedEffect(carId,date){loadCharges()}
+ FullscreenDataPage("${date.monthValue}月${date.dayOfMonth}日 · 行程与充电",onClose){
+  if(showReport)VehicleReport(api,carId,"day",date,initialDaily=metrics)
+  Text("用车时间轴 · 已加载 ${trips.size} 趟行程、${charges.size} 次补能",fontSize=14.sp,color=muted)
+  val timeline=(trips.map{it to false}+charges.map{it to true}).sortedByDescending{(row,charge)->
+   if(charge)row.safeText("startTime",row.safeText("chargeStartTime")).replace('T',' ')else row.safeText("tripStartTime").replace('T',' ')
   }
-  Text("行程明细 · 已加载 ${trips.size} 次",fontSize=14.sp,color=muted)
-  trips.forEach{trip->TripTimelineCard(trip,false){
+  timeline.forEach{(trip,charge)->TripTimelineCard(trip,charge){
+   if(charge){chargeDetail=trip;return@TripTimelineCard}
    if(!detailBusy)scope.launch{
     detailBusy=true;detailError=""
     try{
@@ -58,8 +80,12 @@ import java.time.LocalDate
   if(busy||detailBusy)FlowLoading(label=if(detailBusy)"正在读取行程详情…"else"正在读取当天行程…")
   if(detailError.isNotBlank())Text(detailError,color=MaterialTheme.colorScheme.error)
   if(error.isNotBlank()){Text(error,color=MaterialTheme.colorScheme.error);CinemaOutlineButton({scope.launch{load()}},enabled=!busy){Text("重试读取行程")}}
-  if(loaded&&trips.isEmpty()&&!busy)Panel{Text("当天暂无行程记录",color=muted)}
+  if(chargeBusy)FlowLoading(label="正在读取当天充电…")
+  if(chargeError.isNotBlank())Panel{Text(chargeError,color=MaterialTheme.colorScheme.error);CinemaOutlineButton({scope.launch{loadCharges()}}){Text("重试读取充电")}}
+  if(chargePage>1&&chargeMore&&!chargeBusy&&chargeError.isBlank())CinemaTonalButton({scope.launch{loadCharges()}},Modifier.fillMaxWidth()){Text("加载更多充电记录")}
+  if(loaded&&trips.isEmpty()&&chargePage>1&&charges.isEmpty()&&!busy&&!chargeBusy)Panel{Text("当天暂无行程和充电记录",color=muted)}
   if(loaded&&more&&!busy&&error.isBlank())CinemaTonalButton({scope.launch{load()}},Modifier.fillMaxWidth()){Text("加载更多行程")}
  }
  selected?.let{TripDetailPage(api,it){selected=null}}
+ chargeDetail?.let{ChargeDetailPage(it,api){chargeDetail=null}}
 }

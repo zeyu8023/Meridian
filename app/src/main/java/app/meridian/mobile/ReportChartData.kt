@@ -3,6 +3,10 @@ package app.meridian.mobile
 import org.json.JSONObject
 internal data class ReportChart(val title:String,val unit:String,val samples:List<ChartSample>,val kind:String="line")
 internal fun reportCharts(root:JSONObject,trend:JSONObject?,mode:String):List<ReportChart>{
+ if(mode=="ad"){
+  val rows=assistedDrivingRows(root.optJSONObject("adData")?.optJSONObject("summary")?:JSONObject())
+  return listOf(ReportChart("智驾类型里程","km",rows.filter{it.label in listOf("高速领航","城市领航","基础辅助")}.mapNotNull{r->r.raw?.let{ChartSample(r.label,it)}},"bars"),ReportChart("泊车次数","次",rows.filter{it.unit=="次"}.mapNotNull{r->r.raw?.let{ChartSample(r.label,it)}},"bars")).filter{it.samples.isNotEmpty()}
+ }
  val result=mutableListOf<ReportChart>();val source=trend?.optJSONObject("drivingTrend")?:trend
  source?.optJSONArray("mileageStats")?.let{if(mode!="energy")result.add(ReportChart("每日里程","km",chartSamples(it,"mileage",.001),"bar"))}
  source?.optJSONArray("energyTrend")?.let{rows->

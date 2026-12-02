@@ -59,7 +59,7 @@ internal fun ledgerSubtitle(entry:JSONObject):String{
    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text("每公里费用",fontSize=12.sp,color=muted);Text(mileage?.takeIf{it.isFinite()&&it>0}?.let{"¥"+numberText(total/it,2)}?:"—",fontSize=18.sp,fontWeight=FontWeight.Medium,color=tint)}
    Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text("统计里程",fontSize=12.sp,color=muted);Text(mileage?.takeIf{it.isFinite()&&it>0}?.let{numberText(it,1)+" km"}?:"—",fontSize=16.sp,fontWeight=FontWeight.Medium,color=ink)}
   }
-  Text("仅统计已记录费用 · 每公里费用按同期里程计算",fontSize=11.sp,lineHeight=17.sp,color=muted)
+  Text(reportExpenses(rows).note+" · 按同期里程计算每公里费用",fontSize=11.sp,lineHeight=17.sp,color=muted)
  }
 }
 @Composable internal fun LedgerCategoryRibbon(rows:List<JSONObject>,selected:String?,onCategory:(String?)->Unit){

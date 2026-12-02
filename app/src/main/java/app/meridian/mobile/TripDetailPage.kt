@@ -1,6 +1,5 @@
 package app.meridian.mobile
 
-import android.content.Intent
 import androidx.compose.foundation.*
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.shape.*
@@ -12,11 +11,8 @@ import androidx.compose.ui.*
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.*
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.*
-import androidx.compose.ui.window.Dialog
-import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.*
 import org.json.*
 import kotlin.math.*
@@ -47,26 +43,14 @@ fun performance(raw:Any?):List<Pair<String,Double>> =flexibleArray(raw).objects(
 
 @Composable fun TripDetailPage(api:Api,data:JSONObject,onClose:()->Unit){
  val colors=posterTheme(LocalPalette.current)
- val ctx=LocalContext.current;val scope=rememberCoroutineScope();var insight by remember(data){mutableStateOf(data.optJSONObject("insight"))};var generating by remember{mutableStateOf(false)};var issue by remember{mutableStateOf("")}
+ val scope=rememberCoroutineScope();var insight by remember(data){mutableStateOf(data.optJSONObject("insight"))};var generating by remember{mutableStateOf(false)};var issue by remember{mutableStateOf("")}
  val tripId=data.opt("id")?:data.opt("tripId")
- var posterJob by remember{mutableStateOf<Job?>(null)}
- var privateShare by remember{mutableStateOf(SharePrivacy())}
- var poster by remember{mutableStateOf<android.graphics.Bitmap?>(null)};var sharing by remember{mutableStateOf(false)}
+ var shareOpen by remember(data){mutableStateOf(false)}
 
  LaunchedEffect(insight?.safeText("status"),tripId){if(tripId!=null&&insight?.safeText("status")in listOf("PENDING","RUNNING")){generating=true;try{api.streamEndpoint("/car/trip/insight/stream",JSONObject().put("tripId",tripId)){event->when(event.safeText("type")){"analysis"->event.optJSONObject("insight")?.let{insight=it};"error"->issue=event.safeText("message","行程洞察暂不可用")}}}catch(e:Exception){if(e is CancellationException)throw e;issue=e.message?:"洞察读取失败"}finally{generating=false}}}
  DisposableEffect(Unit){onDispose{api.stopStream()}}
- FullscreenDataPage("行程详情",onClose,action={QuietIconButton(Icons.Outlined.IosShare,"生成行程图片",{posterJob=scope.launch{sharing=true;issue="";try{poster=createTripPoster(data,insight,privateShare,colors)}catch(e:Exception){if(e is CancellationException)throw e;issue=e.message?:"图片生成失败"}finally{sharing=false}}},enabled=!sharing)}){
-   if(sharing)FlowLoading(Modifier.padding(horizontal=18.dp),label="正在生成分享图片…")
-   poster?.let{image->AlertDialog(onDismissRequest={posterJob?.cancel();poster=null;sharing=false},title={Text("行程分享预览")},text={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
-    fun updatePrivacy(next:SharePrivacy){if(!sharing){privateShare=next;sharing=true;posterJob=scope.launch{try{poster=createTripPoster(data,insight,next,colors)}catch(e:Exception){if(e is CancellationException)throw e;issue=e.message?:"图片生成失败";poster=null}finally{sharing=false}}}}
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("隐藏起终点地址",Modifier.weight(1f),fontSize=14.sp);Switch(privateShare.hideAddresses,{updatePrivacy(privateShare.copy(hideAddresses=it))})}
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("隐藏路线与位置",Modifier.weight(1f),fontSize=14.sp);Switch(privateShare.hideRoute,{updatePrivacy(privateShare.copy(hideRoute=it))})}
-    Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("隐藏精确时间",Modifier.weight(1f),fontSize=14.sp);Switch(privateShare.hideTime,{updatePrivacy(privateShare.copy(hideTime=it))})}
-    if(privateShare.protected)Text("隐私保护开启时，图片不包含自由文本洞察。",fontSize=13.sp,color=muted)
-    if(sharing)FlowLoading(label="正在更新预览…")
-    Image(image.asImageBitmap(),"行程分享图片",Modifier.fillMaxWidth().aspectRatio(image.width.toFloat()/image.height))
-   }},confirmButton={Button(enabled=!sharing,onClick={scope.launch{try{shareTripPoster(ctx,image)}catch(e:Exception){if(e is CancellationException)throw e;issue=e.message?:"图片分享失败"}}}){Text("分享图片")}},dismissButton={TextButton({posterJob?.cancel();poster=null;sharing=false}){Text("取消")}})}
-
+ FullscreenDataPage("行程详情",onClose,action={QuietIconButton(Icons.Outlined.IosShare,"生成行程图片",{shareOpen=true})}){
+    if(shareOpen)TripSharePreview(data,insight,colors){shareOpen=false}
 
     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(6.dp)){Icon(Icons.Outlined.Schedule,null,tint=muted,modifier=Modifier.size(14.dp));Text(prettyTime(data.safeText("tripStartTime"))+" 至 "+shortTime(data.safeText("tripEndTime")),fontSize=13.sp,color=muted)}
     if(trackPositions(data).size>=2||endpointPositions(data).size>=2)RouteTrackMap(data,height=230.dp)else Panel{SectionTitle("行程地图",Icons.Outlined.Map);Text("本次行程暂无 GPS 轨迹数据",fontSize=14.sp,color=muted)}
@@ -80,7 +64,7 @@ fun performance(raw:Any?):List<Pair<String,Double>> =flexibleArray(raw).objects(
     TripNotebook(api,data)
     Panel{SectionTitle("行程路径",Icons.Outlined.LocationOn);RouteDetailRow("起点",data.safeText("startLocation","出发地"),shortTime(data.safeText("tripStartTime")),Color(0xFF2EC786));RouteDetailRow("终点",data.safeText("endLocation","目的地"),shortTime(data.safeText("tripEndTime")),Color(0xFFFF685A))}
     Panel{SectionTitle("行程信息",Icons.Outlined.Bolt)
-     val rows=listOf(Triple("行程能耗",numberText(data.number("tripEnergyConsumption")),"kWh/100km"),Triple("累计耗电",numberText(data.number("totalPowerConsumption")),"kWh"),Triple("怠速耗电",numberText(data.number("idlePowerConsumption")),"kWh"),Triple("起止续航",numberText(data.number("startRemainingRange"))+" → "+numberText(data.number("endRemainingRange")),"km"),Triple("消耗预估续航",numberText(data.number("consumedRange")),"km"),Triple("续航达成率",numberText(data.number("consumptionAchievementRate")),"%"))
+     val rows=listOf(Triple("行程能耗",numberText(data.number("tripEnergyConsumption")),"kWh/100km"),Triple("累计耗电",numberText(data.number("totalPowerConsumption")),"kWh"),Triple("怠速耗电",numberText(data.number("idlePowerConsumption")),"kWh"),Triple("起止续航",numberText(data.number("startRemainingRange"))+" → "+numberText(data.number("endRemainingRange")),"km"),Triple("消耗预估续航",numberText(data.number("consumedRange")),"km"),Triple("续航达成率",numberText(tripAchievementRate(data)),"%"))
      rows.chunked(2).forEach{chunk->Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max),horizontalArrangement=Arrangement.spacedBy(8.dp)){chunk.forEach{(label,value,unit)->DetailMetric(label,value,unit,metricIcon(label),Modifier.weight(1f))}}}
     }
     Panel{SectionTitle("驾驶评分",Icons.Outlined.VerifiedUser);val scores=performance(data.opt("drivingPerformance"));if(scores.isEmpty())Text("暂无驾驶评分数据",color=muted,fontSize=14.sp)else DrivingRadar(scores)}
@@ -89,9 +73,9 @@ fun performance(raw:Any?):List<Pair<String,Double>> =flexibleArray(raw).objects(
      Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Icon(Icons.Outlined.AutoAwesome,null,tint=accent,modifier=Modifier.size(18.dp));Text("行程洞察",fontSize=15.sp,fontWeight=FontWeight.SemiBold,color=ink,modifier=Modifier.weight(1f).padding(start=8.dp));TextButton(onClick={if(tripId!=null)scope.launch{generating=true;issue="";try{insight=api.call("/car/trip/insight/regenerate",JSONObject().put("tripId",tripId)).optJSONObject("data")}catch(e:Exception){if(e is CancellationException)throw e;issue=e.message?:"生成失败"}finally{generating=false}}},enabled=tripId!=null&&!generating){Icon(Icons.Outlined.Refresh,"重新生成",modifier=Modifier.size(18.dp))}}
      if(generating){FlowLoading(Modifier.fillMaxWidth());Text("正在分析本次行程…",fontSize=14.sp,color=muted)}
      if(issue.isNotBlank())Text(issue,fontSize=14.sp,color=MaterialTheme.colorScheme.error)
-     val text=insight?.safeText("summary").orEmpty();if(text.isNotBlank())Text(text,fontSize=14.sp,lineHeight=22.sp,color=ink)else if(!generating)Text("暂无行程洞察，可点击右上角生成",fontSize=14.sp,color=muted)
-     val reasons=insight?.optJSONArray("reasons")?:JSONArray();for(i in 0 until reasons.length())Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max),horizontalArrangement=Arrangement.spacedBy(8.dp)){Box(Modifier.padding(top=7.dp).size(4.dp).background(muted,CircleShape));Text(reasons.optString(i),fontSize=14.sp,lineHeight=20.sp,color=muted)}
-     insight?.safeText("advice")?.takeIf{it.isNotBlank()}?.let{advice->Column(Modifier.fillMaxWidth().background(accent.copy(alpha=.065f),RoundedCornerShape(13.dp)).padding(13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){Text("驾驶建议",fontSize=13.sp,color=accent,fontWeight=FontWeight.SemiBold);Text(advice,fontSize=14.sp,lineHeight=20.sp,color=ink)}}
+     val text=insight?.safeText("summary").orEmpty();if(text.isNotBlank())Text(privateProse(alignTripInsightText(text,data)),fontSize=14.sp,lineHeight=22.sp,color=ink)else if(!generating)Text("暂无行程洞察，可点击右上角生成",fontSize=14.sp,color=muted)
+     val reasons=insight?.optJSONArray("reasons")?:JSONArray();for(i in 0 until reasons.length())Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max),horizontalArrangement=Arrangement.spacedBy(8.dp)){Box(Modifier.padding(top=7.dp).size(4.dp).background(muted,CircleShape));Text(privateProse(alignTripInsightText(reasons.optString(i),data)),fontSize=14.sp,lineHeight=20.sp,color=muted)}
+     insight?.safeText("advice")?.takeIf{it.isNotBlank()}?.let{advice->Column(Modifier.fillMaxWidth().background(accent.copy(alpha=.065f),RoundedCornerShape(13.dp)).padding(13.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){Text("驾驶建议",fontSize=13.sp,color=accent,fontWeight=FontWeight.SemiBold);Text(privateProse(alignTripInsightText(advice,data)),fontSize=14.sp,lineHeight=20.sp,color=ink)}}
     }
  }
 }

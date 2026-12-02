@@ -15,7 +15,7 @@ import kotlinx.coroutines.CancellationException
 import org.json.*
 import java.time.LocalDate
 
-@Composable fun Health(api:Api,carId:Any,onClose:()->Unit){
+@Composable fun Health(api:Api,carId:Any,onClose:()->Unit,currentOverview:JSONObject?=null){
  var days by remember{mutableIntStateOf(7)};var page by remember{mutableIntStateOf(1)}
  var summary by remember{mutableStateOf<JSONObject?>(null)};var history by remember{mutableStateOf<JSONObject?>(null)}
  var loading by remember{mutableStateOf(false)};var issue by remember{mutableStateOf("")};var retry by remember{mutableIntStateOf(0)}
@@ -46,6 +46,18 @@ import java.time.LocalDate
   CinemaChoice(excludeParking,{excludeParking=!excludeParking;page=1},{Text("隐藏驻车")})
  }},confirm={CinemaButton({filterOpen=false}){Text("完成")}})
  FullscreenDataPage("车况详情",onClose,action={ToolbarActionStrip(listOf(ToolbarAction(Icons.Outlined.Tune,"车况筛选",active=days!=7||excludeParking){filterOpen=true}))},refreshing=loading,onRefresh={retry++},lastSynced=responseSyncTime(summary)){
+  currentOverview?.let{overview->
+   val rows=buildList{
+    overview.number("insideTemp")?.let{add(StatisticsTableRow("车内温度",numberText(it),"°C"))}
+    overview.number("totalMileage")?.let{add(StatisticsTableRow("总里程",numberText(it),"km"))}
+    val reportedSpot=overview.safeText("parkingSpotNumber")
+    val moving=(overview.number("speed")?:0.0)>0||reportedSpot=="车辆行驶中"
+    val spot=if(moving)"车辆行驶中"else if(overview.number("gearPosition")==0.0)reportedSpot else ""
+    if(spot.isNotBlank()&&(!PrivacyMode.enabled||moving||spot=="车辆行驶中"))add(StatisticsTableRow("停车车位",spot))
+   }
+   if(rows.isNotEmpty())Panel{SectionTitle("最近车辆状态",Icons.Outlined.DirectionsCar);StatisticsRows(rows)}
+  }
+  TyrePressurePanel(api,carId,currentOverview)
   CachedReadStatus(summary){retry++}
   Text("近 $days 天"+if(excludeParking)" · 已隐藏驻车"else"",fontSize=12.sp,color=muted)
   if(loading)FlowLoading(label="正在更新车况…")

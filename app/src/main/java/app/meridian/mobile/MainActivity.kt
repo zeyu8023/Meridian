@@ -127,11 +127,13 @@ open class Api {
   }finally{c.disconnect()}
  }
  fun clear(clearWidget:Boolean=true){pageReadMemory.clear();accountScope="";offlineOnly=false;if(clearWidget)PrivacyAddressBook.clear();if(clearWidget)runCatching{WidgetSnapshot.clear()};stopStream();cookies.cookieStore.removeAll();chats.clear();android.webkit.CookieManager.getInstance().removeAllCookies(null)}
- suspend fun stream(body:JSONObject,onEvent:suspend (JSONObject)->Unit)=streamEndpoint("/car/assistant/stream",body,onEvent)
- suspend fun streamEndpoint(path:String,body:JSONObject,onEvent:suspend (JSONObject)->Unit)=withContext(Dispatchers.IO){
+ suspend fun stream(body:JSONObject,onEvent:suspend (JSONObject)->Unit)=streamEndpoint("/car/assistant/stream",body,onEvent=onEvent)
+ suspend fun streamEndpoint(path:String,body:JSONObject,trackActive:Boolean=true,onEvent:suspend (JSONObject)->Unit)=withContext(Dispatchers.IO){
   if(offlineOnly)throw Exception("离线浏览不可执行联网操作，请先重新连接服务")
   val uri=URI(base+"/api"+path);val c=uri.toURL().openConnection() as HttpURLConnection
-  activeStream=c;c.requestMethod="POST";c.connectTimeout=15000;c.readTimeout=120000;c.instanceFollowRedirects=false;c.doOutput=true
+  if(trackActive)activeStream=c
+  val disconnectOnCancel=launch(Dispatchers.IO,start=CoroutineStart.UNDISPATCHED){try{awaitCancellation()}finally{c.disconnect()}}
+  c.requestMethod="POST";c.connectTimeout=15000;c.readTimeout=120000;c.instanceFollowRedirects=false;c.doOutput=true
   c.setRequestProperty("Content-Type","application/json");c.setRequestProperty("Accept","text/event-stream");c.setRequestProperty("X-Client-Source","web")
   cookies.get(uri,emptyMap()).forEach{(k,v)->c.setRequestProperty(k,v.joinToString("; "))}
   try{c.outputStream.use{it.write(body.toString().toByteArray())};if(c.responseCode !in 200..299)throw Exception("助手连接失败：${c.responseCode}")
@@ -141,7 +143,7 @@ open class Api {
     while(currentCoroutineContext().isActive){val line=reader.readLine()?:break;if(line.isEmpty())emit()else if(line.startsWith("data:")){if(block.isNotEmpty())block.append("\n");block.append(line.substring(5).trimStart())}}
     currentCoroutineContext().ensureActive();emit()
    }
-  }finally{if(activeStream===c)activeStream=null;c.disconnect()}
+  }finally{disconnectOnCancel.cancel();if(activeStream===c)activeStream=null;c.disconnect()}
  }
 
  open suspend fun call(path:String,body:JSONObject?=null):JSONObject{
@@ -154,6 +156,7 @@ open class Api {
   c.instanceFollowRedirects=false;c.connectTimeout=15000;c.readTimeout=when{path=="/backup/import/confirm"->3900000;path=="/user/xiaomi/qr/poll"->45000;else->30000};c.requestMethod=if(body==null)"GET" else "POST"
   c.setRequestProperty("Accept","application/json");c.setRequestProperty("X-Client-Source","web")
   cookies.get(u,emptyMap()).forEach{(k,v)->c.setRequestProperty(k,v.joinToString("; "))}
+  val disconnectRead=if(path in cacheableReads)launch(Dispatchers.IO,start=CoroutineStart.UNDISPATCHED){try{awaitCancellation()}finally{c.disconnect()}}else null
   try{if(body!=null){c.doOutput=true;c.setRequestProperty("Content-Type","application/json");c.outputStream.use{it.write(body.toString().toByteArray())}}
    val status=c.responseCode;if(requestScope!=accountScope||requestBase!=base)throw CancellationException("会话已变化");cookies.put(u,c.headerFields.filterKeys{it!=null})
    if(status==401)throw Exception("登录已失效，请重新登录")
@@ -161,7 +164,7 @@ open class Api {
    val text=c.inputStream.bufferedReader().use{it.readText()};val j=try{JSONObject(text)}catch(_:Exception){throw Exception("服务没有返回有效数据，请检查地址")}
    if(j.has("code") && j.optInt("code") !in listOf(0,200))throw Exception(j.optString("msg",j.optString("message","请求失败")))
    j
-  }finally{c.disconnect()}
+  }finally{disconnectRead?.cancel();c.disconnect()}
  }
 }
 class MainActivity:ComponentActivity(){
@@ -176,7 +179,7 @@ private val blue:Color @Composable get()=accent
 @Composable fun Panel(content:@Composable ColumnScope.()->Unit){if(LocalReferenceHome.current){ReferenceCard(content);return};if(LocalControlSettings.current){FlowSettingsGroup{Column(Modifier.padding(horizontal=16.dp,vertical=10.dp),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)};return};Column(Modifier.fillMaxWidth().themeCardShadow(RoundedCornerShape(20.dp)).background(glassWhite,RoundedCornerShape(20.dp)).themeCardEdge(RoundedCornerShape(20.dp),.65f).padding(16.dp),verticalArrangement=Arrangement.spacedBy(12.dp),content=content)}
 @Composable fun Meridian(vault:Vault,themeMode:String,onTheme:(String)->Unit,client:Api?=null,appearance:AppearanceOptions=LocalAppearance.current,onAppearance:(AppearanceOptions)->Unit={}){
  val globalColors=LocalGlobalTheme.current;val homeTheme=globalColors.id;var homeEditing by remember{mutableStateOf(false)};var homeDragging by remember{mutableStateOf(false)};var homeResetRequest by remember{mutableIntStateOf(0)};var quickThemeOpen by remember{mutableStateOf(false)};var homeManageOpen by remember{mutableStateOf(false)};var homeLayoutRevision by remember{mutableIntStateOf(0)}
- var nativePage by remember{mutableStateOf("")};var statsReport by remember{mutableStateOf(false)};var statsDays by remember{mutableIntStateOf(30)};var statsRefreshing by remember{mutableStateOf(false)};var statsSynced by remember{mutableLongStateOf(0L)};var statsRangeOpen by remember{mutableStateOf(false)};var statsShareRequest by remember{mutableIntStateOf(0)};var statsMonth by remember{mutableStateOf(java.time.YearMonth.now())};var statsYear by remember{mutableIntStateOf(java.time.LocalDate.now().year)};var statsMode by remember{mutableStateOf("overview")};val useGlass=appearance.glass;var management by remember{mutableStateOf(false)};var health by remember{mutableStateOf(false)};var webRoute by remember{mutableStateOf("")};var webTitle by remember{mutableStateOf("")};var homeDate by remember{mutableStateOf(java.time.LocalDate.now())};val glass=remember{HazeState()};val api=client?:remember{Api()};val scope=rememberCoroutineScope();val saved=remember{vault.read()}
+ var nativePage by remember{mutableStateOf("")};var statsReport by remember{mutableStateOf(false)};var statsDays by remember{mutableIntStateOf(30)};var statsRefreshing by remember{mutableStateOf(false)};var statsSynced by remember{mutableLongStateOf(0L)};var statsRangeOpen by remember{mutableStateOf(false)};var statsOnlyAvailable by remember{mutableStateOf(false)};var statsDateRange by remember{mutableStateOf<Pair<java.time.LocalDate,java.time.LocalDate>?>(null)};var statsShareRequest by remember{mutableIntStateOf(0)};var statsMonth by remember{mutableStateOf(java.time.YearMonth.now())};var statsYear by remember{mutableIntStateOf(java.time.LocalDate.now().year)};var statsReportDate by remember{mutableStateOf(java.time.LocalDate.now())};var reportDayDetail by remember{mutableStateOf<java.time.LocalDate?>(null)};var statsMode by remember{mutableStateOf("overview")};val useGlass=appearance.glass;var management by remember{mutableStateOf(false)};var health by remember{mutableStateOf(false)};var webRoute by remember{mutableStateOf("")};var webTitle by remember{mutableStateOf("")};var homeDate by remember{mutableStateOf(java.time.LocalDate.now())};val glass=remember{HazeState()};val api=client?:remember{Api()};val scope=rememberCoroutineScope();val saved=remember{vault.read()}
  var address by remember{mutableStateOf(saved.optString("address"))};var user by remember{mutableStateOf(saved.optString("user"))};var password by remember{mutableStateOf(saved.optString("password"))}
  var keep by remember{mutableStateOf(saved.optBoolean("keep"))};var auto by remember{mutableStateOf(saved.optBoolean("auto"))}
  var offlineAllowed by remember{mutableStateOf(false)};var logged by remember{mutableStateOf(false)};var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf("")};var tab by remember{mutableIntStateOf(0)}
@@ -223,9 +226,17 @@ private val blue:Color @Composable get()=accent
  }
  LaunchedEffect(logged,tab,car,webRoute,nativePage,homeDate,assistantOpen){if(logged&&!assistantOpen&&tab==0&&webRoute.isBlank()&&nativePage.isBlank()&&cars.isNotEmpty())vault.activity.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED){while(isActive){val chargingNow=data?.optJSONObject("data")?.optJSONObject("overview")?.optInt("chargeState")==2;delay(if(chargingNow)15000L else 60000L);try{val next=api.call("/dashboard/get",JSONObject().put("carId",cars[car].get("id")).put("statDate",homeDate.toString()));data=next;homeCache=next;error=""}catch(e:Exception){if(e is CancellationException)throw e;error=e.message?:"刷新失败，保留上次数据"}}}}
  LaunchedEffect(tab,logged,assistantOpen){if(tab!=0||!logged||assistantOpen){homeEditing=false;homeDragging=false}}
- val sectionToolbar:@Composable (Int)->Unit={tab-> Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){if(tab==3)Box(Modifier.weight(1f)){GlassSelectionMenu(statsMode,listOf("overview" to "用车概况","energy" to "能耗分析","report" to "月度报告","annual" to "年度报告"),{statsMode=it})}else if(tab==1)Box(Modifier.weight(1f)){RecordTypeSelector(charging){charging=it;page=1;keyword="";searchDraft=""}}else Box(Modifier.weight(1f)){val title=cars.getOrNull(car)?.optString("carName","我的爱车")?:"爱车";ToolbarTitleCapsule{Icon(Icons.Outlined.DirectionsCar,null,Modifier.size(24.dp).background(softWash,androidx.compose.foundation.shape.CircleShape).padding(3.dp),tint=accent);Spacer(Modifier.width(6.dp));Text(title,fontSize=17.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}};if(tab==1)ToolbarActionStrip(buildList{if(!charging)add(ToolbarAction(Icons.Outlined.Search,"搜索行程",cars.isNotEmpty(),recordSearchOpen){recordSearchOpen=!recordSearchOpen});add(ToolbarAction(Icons.Outlined.Tune,"筛选记录",cars.isNotEmpty(),filterDays!=0||tripKind!="all"||tripCity.isNotBlank()||chargeKind!="all"){focus.clearFocus();keyboard?.hide();recordFilterRequest++})});if(tab==3)ToolbarActionStrip(buildList{if(statsMode in listOf("report","annual")){add(ToolbarAction(Icons.Outlined.ChevronLeft,"上一周期"){if(statsMode=="report")statsMonth=statsMonth.minusMonths(1)else statsYear--});add(ToolbarAction(Icons.Outlined.ChevronRight,"下一周期",if(statsMode=="report")statsMonth<java.time.YearMonth.now()else statsYear<java.time.LocalDate.now().year){if(statsMode=="report")statsMonth=statsMonth.plusMonths(1)else statsYear++})};if(statsMode !in listOf("report","annual"))add(ToolbarAction(Icons.Outlined.Tune,"统计周期",active=statsDays!=30){statsRangeOpen=true});add(ToolbarAction(Icons.Outlined.IosShare,"分享统计图片",cars.isNotEmpty()){statsShareRequest++})});if(tab==0){ToolbarActionStrip(listOf(ToolbarAction(if(homeEditing)Icons.Outlined.Check else Icons.Outlined.Edit,if(homeEditing)"完成编辑"else"编辑首页",cars.isNotEmpty(),homeEditing){homeEditing=!homeEditing},ToolbarAction(Icons.Outlined.Language,"我的足迹",cars.isNotEmpty()){nativePage="footprint"},ToolbarAction(Icons.Outlined.AccountBalanceWallet,"用车账单",cars.isNotEmpty()){nativePage="ledger"}))};if(cars.size>1)TextButton(onClick={car=(car+1)%cars.size}){Text("切换车辆")}}}
+ val sectionToolbar:@Composable (Int)->Unit={tab-> Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){if(tab==3)Box(Modifier.weight(1f)){GlassSelectionMenu(statsMode,listOf("overview" to "用车概况","energy" to "能耗分析","ad" to "智驾数据","daily" to "每日报告","weekly" to "周度报告","report" to "月度报告","annual" to "年度报告"),{statsMode=it})}else if(tab==1)Box(Modifier.weight(1f)){RecordTypeSelector(charging){charging=it;page=1;keyword="";searchDraft=""}}else Box(Modifier.weight(1f)){val title=cars.getOrNull(car)?.optString("carName","我的爱车")?:"爱车";ToolbarTitleCapsule{Icon(Icons.Outlined.DirectionsCar,null,Modifier.size(24.dp).background(softWash,androidx.compose.foundation.shape.CircleShape).padding(3.dp),tint=accent);Spacer(Modifier.width(6.dp));Text(title,fontSize=17.sp,maxLines=1,overflow=TextOverflow.Ellipsis)}};if(tab==1)ToolbarActionStrip(buildList{if(!charging)add(ToolbarAction(Icons.Outlined.Search,"搜索行程",cars.isNotEmpty(),recordSearchOpen){recordSearchOpen=!recordSearchOpen});add(ToolbarAction(Icons.Outlined.Tune,"筛选记录",cars.isNotEmpty(),filterDays!=0||tripKind!="all"||tripCity.isNotBlank()||chargeKind!="all"){focus.clearFocus();keyboard?.hide();recordFilterRequest++})});if(tab==3)ToolbarActionStrip(buildList{if(statsMode in listOf("daily","weekly","report","annual")){
+ val now=java.time.LocalDate.now()
+ val kind=when(statsMode){"daily"->"day";"weekly"->"week";"report"->"month";else->"year"}
+ val anchor=when(statsMode){"report"->statsMonth.atDay(1);"annual"->java.time.LocalDate.of(statsYear,1,1);else->statsReportDate}
+ val start=vehicleReportWindow(kind,anchor,now).start
+ fun move(step:Long){val date=shiftLedgerDate(kind,start,step);when(statsMode){"report"->statsMonth=java.time.YearMonth.from(date);"annual"->statsYear=date.year;else->statsReportDate=minOf(date,now)}}
+ add(ToolbarAction(Icons.Outlined.ChevronLeft,"上一周期",start.year>1900){move(-1)})
+ add(ToolbarAction(Icons.Outlined.ChevronRight,"下一周期",shiftLedgerDate(kind,start,1)<=now){move(1)})
+ }else add(ToolbarAction(Icons.Outlined.Tune,"统计周期",active=statsDays!=30||statsOnlyAvailable||statsDateRange!=null){statsRangeOpen=true});add(ToolbarAction(Icons.Outlined.IosShare,"分享统计图片",cars.isNotEmpty()){statsShareRequest++})});if(tab==0){ToolbarActionStrip(listOf(ToolbarAction(if(homeEditing)Icons.Outlined.Check else Icons.Outlined.Edit,if(homeEditing)"完成编辑"else"编辑首页",cars.isNotEmpty(),homeEditing){homeEditing=!homeEditing},ToolbarAction(Icons.Outlined.Language,"我的足迹",cars.isNotEmpty()){nativePage="footprint"},ToolbarAction(Icons.Outlined.AccountBalanceWallet,"用车账单",cars.isNotEmpty()){nativePage="ledger"}))};if(cars.size>1)TextButton(onClick={car=(car+1)%cars.size}){Text("切换车辆")}}}
  val controlHaze=remember{HazeState()};val overlays=remember{SceneOverlayHost()}
- CompositionLocalProvider(LocalSceneOverlayHost provides overlays,LocalAppDestination provides {target:String->assistantOpen=false;when(target){"records"->{tab=1;charging=false;filterDays=0;page=1;keyword="";searchDraft="";tripKind="all";tripCity=""};"month"->{statsMode="overview";statsDays=java.time.LocalDate.now().dayOfMonth;tab=3};else->nativePage=target}},LocalChartDateAction provides {selected:java.time.LocalDate->assistantOpen=false;tab=1;charging=false;page=1;keyword="";searchDraft="";filterDays=-1;recordRange=selected to selected;tripKind="all";tripCity="";nativePage=""},LocalControlBackdrop provides controlHaze){
+ CompositionLocalProvider(LocalSceneOverlayHost provides overlays,LocalStatisticsAvailableOnly provides statsOnlyAvailable,LocalAppDestination provides {target:String->assistantOpen=false;when(target){"records"->{tab=1;charging=false;filterDays=0;page=1;keyword="";searchDraft="";tripKind="all";tripCity=""};"month"->{statsDateRange=null;statsMode="overview";statsDays=java.time.LocalDate.now().dayOfMonth;tab=3};else->nativePage=target}},LocalChartDateAction provides {selected:java.time.LocalDate->assistantOpen=false;tab=1;charging=false;page=1;keyword="";searchDraft="";filterDays=-1;recordRange=selected to selected;tripKind="all";tripCity="";nativePage=""},LocalControlBackdrop provides controlHaze){
  Box(Modifier.fillMaxSize().background(Brush.verticalGradient(listOf(LocalPalette.current.background[0],LocalPalette.current.background[1],LocalPalette.current.background[2])))){
  Box(Modifier.matchParentSize().hazeSource(controlHaze).hazeSource(glass,zIndex=0f).background(Brush.verticalGradient(LocalPalette.current.background)))
  if(!logged)MeridianLogin(address,{address=it},user,{user=it},password,{password=it},keep,{keep=it;if(!it)auto=false},auto,{auto=it;if(it)keep=true},busy,error,onOffline=offlineAction){scope.launch{login()}}
@@ -244,7 +255,23 @@ private val blue:Color @Composable get()=accent
 
  when(displayedTab){
   0->{if(cars.isEmpty()&&!busy)Panel{SectionTitle("还没有添加车辆",Icons.Outlined.DirectionsCar);Text("添加车辆后查看爱车状态、行程与用车统计。",fontSize=14.sp,lineHeight=22.sp,color=muted);CinemaButton({nativePage="vehicles"},Modifier.fillMaxWidth()){Text("添加车辆")}};run{if(homeCache!=null&&cars.isNotEmpty())CustomLoveCarHome(api,cars[car],homeCache!!.optJSONObject("data")?:JSONObject(),activeScroll,homeEditing,{homeEditing=it},homeTheme,{globalColors.select(it)},{homeDragging=it},onOpen={title,path->when {path=="/app/ledger"->{nativePage="ledger"};path=="/app/sentry"->{nativePage="sentry"};path.startsWith("/app/energy")-> {statsReport=path.contains("view=report");statsMode=if(statsReport)"report"else"overview";tab=3};path.startsWith("/app/trips")-> {tab=1;charging=false;page=1};path=="/app/charge"->{tab=1;charging=true;page=1};else->{webTitle=title;webRoute=path}}},onHealth={health=true},resetRequest=homeResetRequest,layoutRequest=homeLayoutRevision)}}
-  3->if(cars.isNotEmpty())Statistics(api,cars[car].get("id"),statsReport,statsMode,statsShareRequest,statsDays,statsMonth,statsYear,refresh,{isBusy,time->statsRefreshing=isBusy;statsSynced=time}){statsShareRequest=0}
+  3->if(cars.isNotEmpty()){
+   val carId=cars[car].get("id")
+   val onRefresh:(Boolean,Long)->Unit={isBusy,time->statsRefreshing=isBusy;statsSynced=time}
+   val consumeShare={statsShareRequest=0}
+   when(statsMode){
+    "daily","weekly","report","annual"->{
+     val kind=when(statsMode){"daily"->"day";"weekly"->"week";"report"->"month";else->"year"}
+     val anchor=when(kind){"year"->java.time.LocalDate.of(statsYear,1,1);"month"->statsMonth.atDay(1);else->statsReportDate}
+     VehicleReport(api,carId,kind,anchor,refresh,statsShareRequest,consumeShare,onRefresh,
+      onDay={selected->statsReportDate=selected;statsMode="daily"},
+      onMonth={selected->statsMonth=selected;statsMode="report"},
+      onDate={selected->when(kind){"year"->statsYear=selected.year;"month"->statsMonth=java.time.YearMonth.from(selected);else->statsReportDate=selected}})
+     if(kind=="day")Panel{CinemaOutlineButton({reportDayDetail=anchor},Modifier.fillMaxWidth()){Text("查看当天行程与充电")}}
+    }
+    else->Statistics(api,carId,statsReport,statsMode,statsShareRequest,statsDays,statsMonth,statsYear,refresh,statsDateRange,onRefresh,consumeShare)
+   }
+  }
   1->{RecordFilters(api,cars.getOrNull(car)?.opt("id"),charging,RecordFilterState(filterDays,recordRange,recordSort,tripKind,tripCity,chargeKind),{refresh++},request=recordFilterRequest,onConsumed={recordFilterRequest=0},showTrigger=false){next->filterDays=next.days;recordRange=next.dates;recordSort=next.order;tripKind=next.tripType;tripCity=next.city;chargeKind=next.chargeType;page=1}
  if(recordSearchOpen&&!charging)Row(Modifier.fillMaxWidth().routeArrival(recordSearchOpen),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(8.dp)){OutlinedTextField(searchDraft,{searchDraft=it},placeholder={Text(if(charging)"搜索充电地点"else"搜索起点或终点",fontSize=13.sp)},singleLine=true,modifier=Modifier.weight(1f),keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(imeAction=androidx.compose.ui.text.input.ImeAction.Search),keyboardActions=androidx.compose.foundation.text.KeyboardActions(onSearch={keyword=searchDraft.trim();page=1}));CinemaIconButton({focus.clearFocus();keyboard?.hide();keyword=searchDraft.trim();page=1}){Icon(Icons.Outlined.ArrowForward,"执行搜索",Modifier.size(19.dp))}};if(keyword.isNotBlank()&&!charging)Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("搜索：$keyword",fontSize=12.sp,color=muted,modifier=Modifier.weight(1f));CinemaTextButton({keyword="";searchDraft="";page=1}){Text("清除",fontSize=12.sp)}};val d=recordsData?.opt("data");if(d is JSONObject)RecordTotals(d,charging);val list=recordRows(recordsData)?:JSONArray();if(completedRecordKey==recordKey&&recordIssue.isBlank()&&recordsData!=null&&list.length()==0)Panel{Text(if(recordRows(recordsData)==null)"未返回有效记录数据"else"暂无${if(charging)"充电" else "行程"}记录")};for(i in 0 until list.length()){
  val item=list.optJSONObject(i)?:continue
@@ -273,7 +300,13 @@ private val blue:Color @Composable get()=accent
  if(detail!=null&&!charging)TripDetailPage(api,detail!!){detail=null}
  if(detail!=null&&charging)ChargeDetailPage(detail!!,api,{refresh++}){detail=null}
  }
- if(statsRangeOpen&&tab==3)FlowDetailPanel({statsRangeOpen=false},title={Text("统计周期")},body={Column(verticalArrangement=Arrangement.spacedBy(10.dp)){listOf(7,30,90).forEach{days->CinemaChoice(statsDays==days,{statsDays=days;statsRangeOpen=false},{Text("近 $days 天")},Modifier.fillMaxWidth())}}},confirm={CinemaTextButton({statsRangeOpen=false}){Text("完成")}})
+ if(statsRangeOpen&&tab==3)FlowDetailPanel({statsRangeOpen=false},title={Text("统计筛选")},body={Column(verticalArrangement=Arrangement.spacedBy(16.dp)){
+ Text("统计周期",style=UiType.label,color=ink)
+ CompactSegments(listOf(7 to "近7天",30 to "近30天",90 to "近90天"),if(statsDateRange==null)statsDays else -1,{statsDateRange=null;statsDays=it})
+ RecordDateRange(statsDateRange){range->statsDateRange=range;statsDays=(java.time.temporal.ChronoUnit.DAYS.between(range.first,range.second)+1).toInt()}
+ statsDateRange?.let{Text("${it.first} — ${it.second}",style=UiType.metadata,color=muted)}
+ Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){Text("隐藏缺失指标",style=UiType.label,color=ink);Text("有读数的0值仍会显示",style=UiType.metadata,color=muted)};Switch(statsOnlyAvailable,{statsOnlyAvailable=it})}
+ }},confirm={CinemaButton({statsRangeOpen=false}){Text("完成")}})
  if(tab!=2&&tab!=0&&tab!=1&&tab!=3&&!health&&webRoute.isBlank()&&nativePage.isBlank()&&detail==null)StatusBarGlass(glass,Modifier.align(Alignment.TopCenter))
  if(logged)MeridianNavigationDock(tab,glass,useGlass,{if(it==2){assistantOpen=true}else{tab=it;page=1}},Modifier.align(Alignment.BottomCenter),onReselect={scope.launch{if(pageMotion.full)activeScroll.animateScrollTo(0,tween(pageMotion.duration(400),easing=androidx.compose.animation.core.FastOutSlowInEasing))else activeScroll.scrollTo(0)}})
  if(assistantOpen)AssistantScene(onClosed={assistantOpen=false}){close->if(cars.isNotEmpty())Assistant(api,cars[car].get("id"),account=user,onBack={focus.clearFocus(force=true);keyboard?.hide();close()})}
@@ -285,7 +318,8 @@ private val blue:Color @Composable get()=accent
  if(quickThemeOpen)FlowDetailPanel(onDismiss={quickThemeOpen=false},title={Text("切换主题")},body={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){ThemePresetGrid(homeTheme){globalColors.select(it)}}},confirm={CinemaButton({quickThemeOpen=false}){Text("完成")}})
  if(logged&&(nativePage.isNotBlank()||webRoute.isNotBlank()||health)){
   Box(Modifier.fillMaxSize().clickable(interactionSource=remember{androidx.compose.foundation.interaction.MutableInteractionSource()},indication=null){}){
- if(nativePage=="widget")WidgetSettingsPage{nativePage=""} else if(nativePage=="localArchive"&&cars.isNotEmpty())LocalArchivePage(api,cars[car].get("id")){nativePage=""} else if(nativePage=="ledger"&&cars.isNotEmpty())CostLedger(api,cars[car].get("id")){nativePage=""} else if(nativePage=="library"&&cars.isNotEmpty())TripLibrary(api,cars[car].get("id")){nativePage=""} else if(nativePage=="routes"&&cars.isNotEmpty())RouteComparisonPage(api,cars[car].get("id")){nativePage=""} else if(nativePage=="diagnostics")DeviceDiagnostics(api){nativePage=""} else if(nativePage=="inbox"&&cars.isNotEmpty())InboxPage(api,cars[car].get("id"),{nativePage=""}){target->nativePage="";when{target=="health"->health=true;target.startsWith("report:")->{statsMonth=runCatching{java.time.YearMonth.parse(target.removePrefix("report:"),java.time.format.DateTimeFormatter.ofPattern("yyyyMM"))}.getOrDefault(java.time.YearMonth.now());statsMode="report";tab=3};target=="charge"->{tab=1;charging=true;page=1;filterDays=0;chargeKind="all"};else->nativePage="diagnostics"}} else if(nativePage=="vehicles")VehicleManagementPage(api,cars,{next->cars=next;car=car.coerceAtMost((next.size-1).coerceAtLeast(0));refresh++}){nativePage=""} else if(nativePage in listOf("account","notifications","backup"))AccountServicesPage(api,user,{nativePage="";api.clear();logged=false;data=null;homeCache=null;cars=emptyList();car=0;password="";auto=false;vault.clear()},initialSection=if(nativePage=="account")""else nativePage){nativePage=""} else if(health&&cars.isNotEmpty())Health(api,cars[car].get("id"),onClose={health=false}) else if(nativePage=="about")AboutPage{nativePage=""} else if(nativePage=="appearance")AppearanceScreen(appearance,themeMode,onTheme,onAppearance){nativePage=""} else if(nativePage=="footprint"&&cars.isNotEmpty())FootprintPage(api,cars[car].get("id")){nativePage=""} else if(nativePage=="sentry"&&cars.isNotEmpty())SentryPage(api,cars[car].get("id")){nativePage=""} else if(webRoute.isNotBlank())ServicePage(api,webRoute,webTitle,onClose={webRoute=""})
+ reportDayDetail?.let{date->if(cars.isNotEmpty())DailyTripsPage(api,cars[car].get("id"),date,JSONArray(),showReport=false){reportDayDetail=null}}
+ if(nativePage=="widget")WidgetSettingsPage{nativePage=""} else if(nativePage=="localArchive"&&cars.isNotEmpty())LocalArchivePage(api,cars[car].get("id")){nativePage=""} else if(nativePage=="ledger"&&cars.isNotEmpty())CostLedger(api,cars[car].get("id")){nativePage=""} else if(nativePage=="library"&&cars.isNotEmpty())TripLibrary(api,cars[car].get("id")){nativePage=""} else if(nativePage=="routes"&&cars.isNotEmpty())RouteComparisonPage(api,cars[car].get("id")){nativePage=""} else if(nativePage=="diagnostics")DeviceDiagnostics(api){nativePage=""} else if(nativePage=="inbox"&&cars.isNotEmpty())InboxPage(api,cars[car].get("id"),{nativePage=""}){target->nativePage="";when{target=="health"->health=true;target.startsWith("report:")->{statsMonth=runCatching{java.time.YearMonth.parse(target.removePrefix("report:"),java.time.format.DateTimeFormatter.ofPattern("yyyyMM"))}.getOrDefault(java.time.YearMonth.now());statsMode="report";tab=3};target=="charge"->{tab=1;charging=true;page=1;filterDays=0;chargeKind="all"};else->nativePage="diagnostics"}} else if(nativePage=="vehicles")VehicleManagementPage(api,cars,{next->cars=next;car=car.coerceAtMost((next.size-1).coerceAtLeast(0));refresh++}){nativePage=""} else if(nativePage in listOf("account","notifications","backup"))AccountServicesPage(api,user,{nativePage="";api.clear();logged=false;data=null;homeCache=null;cars=emptyList();car=0;password="";auto=false;vault.clear()},initialSection=if(nativePage=="account")""else nativePage){nativePage=""} else if(health&&cars.isNotEmpty())Health(api,cars[car].get("id"),onClose={health=false},currentOverview=homeCache?.optJSONObject("data")?.optJSONObject("overview")) else if(nativePage=="updates")AppUpdatesPage{nativePage=""} else if(nativePage=="about")AboutPage{nativePage=""} else if(nativePage=="appearance")AppearanceScreen(appearance,themeMode,onTheme,onAppearance){nativePage=""} else if(nativePage=="footprint"&&cars.isNotEmpty())FootprintPage(api,cars[car].get("id")){nativePage=""} else if(nativePage=="sentry"&&cars.isNotEmpty())SentryPage(api,cars[car].get("id")){nativePage=""} else if(webRoute.isNotBlank())ServicePage(api,webRoute,webTitle,onClose={webRoute=""})
   }
  }
  SceneOverlayLayer(overlays)
@@ -320,11 +354,12 @@ fun displayValue(key:String,value:Any):String {if(value==JSONObject.NULL||value.
  if(!shown&&depth==0)Text("暂无可展示的详细指标",color=muted)
 }
 
-@Composable fun Statistics(api:Api,carId:Any,initialReport:Boolean=false,mode:String=if(initialReport)"report"else"overview",shareRequest:Int=0,days:Int=30,month:java.time.YearMonth=java.time.YearMonth.now(),year:Int=java.time.LocalDate.now().year,refreshRequest:Int=0,onRefreshState:(Boolean,Long)->Unit={_,_->},onShareConsumed:()->Unit={}){
+@Composable fun Statistics(api:Api,carId:Any,initialReport:Boolean=false,mode:String=if(initialReport)"report"else"overview",shareRequest:Int=0,days:Int=30,month:java.time.YearMonth=java.time.YearMonth.now(),year:Int=java.time.LocalDate.now().year,refreshRequest:Int=0,dateRange:Pair<java.time.LocalDate,java.time.LocalDate>?=null,onRefreshState:(Boolean,Long)->Unit={_,_->},onShareConsumed:()->Unit={}){
  if(mode=="report"){MonthlyReport(api,carId,shareRequest,onShareConsumed,month,refreshRequest,onRefreshState);return}
  if(mode=="annual"){AnnualReport(api,carId,year,shareRequest,onShareConsumed,refreshRequest,onRefreshState);return}
- val end=java.time.LocalDate.now()
- val request=remember(carId,days,end){JSONObject().put("carId",carId).put("startDate",end.minusDays(days.toLong()-1).toString()).put("endDate",end.toString())}
+ val end=dateRange?.second?:java.time.LocalDate.now()
+ val start=dateRange?.first?:end.minusDays(days.toLong()-1)
+ val request=remember(carId,start,end){JSONObject().put("carId",carId).put("startDate",start.toString()).put("endDate",end.toString())}
  val trendRequest=remember(carId,days,end){JSONObject().put("carId",carId).put("days",days).put("statDate",end.toString())}
  var overview by remember(api.base,api.accountScope,carId,days,end){mutableStateOf(api.memoryRead("/statistics/energy-overview",request)?.optJSONObject("data"))}
  var trend by remember(api.base,api.accountScope,carId,days,end){mutableStateOf(api.memoryRead("/dashboard/getTrendData",trendRequest)?.optJSONObject("data"))}
@@ -335,28 +370,39 @@ fun displayValue(key:String,value:Any):String {if(value==JSONObject.NULL||value.
   try{
    if(overview==null){val cached=withContext(Dispatchers.IO){api.peekRead("/statistics/energy-overview",request)?.optJSONObject("data") to api.peekRead("/dashboard/getTrendData",trendRequest)?.optJSONObject("data")};overview=cached.first;trend=cached.second}
    supervisorScope{
-    val nextOverview=async{api.call("/statistics/energy-overview",request).optJSONObject("data")}
-    val nextTrend=async{runCatching{api.call("/dashboard/getTrendData",trendRequest).optJSONObject("data")}.getOrElse{if(it is CancellationException)throw it;issue="统计已更新，趋势暂不可用";trend}}
-    val result=nextOverview.await();val chart=nextTrend.await();overview=result;trend=chart
+    launch{
+     try{
+      overview=api.call("/statistics/energy-overview",request).optJSONObject("data")
+       ?:throw IllegalStateException("服务端未返回周期统计")
+     }catch(e:CancellationException){throw e}catch(e:Exception){issue=e.message?:"统计暂不可用"}
+    }
+    launch{
+     try{
+      trend=api.call("/dashboard/getTrendData",trendRequest).optJSONObject("data")
+       ?:throw IllegalStateException("服务端未返回周期趋势")
+     }catch(e:CancellationException){throw e}catch(_:Exception){if(issue.isBlank())issue="所选周期趋势暂不可用"}
+    }
    }
   }catch(e:Exception){if(e is CancellationException)throw e;issue=e.message?:"统计暂不可用"}finally{loading=false}
  }
  SideEffect{onRefreshState(loading,responseSyncTime(overview))}
  CachedReadStatus(overview)
- Text("最近 $days 天",fontSize=12.sp,color=muted)
- if(overview==null&&issue.isBlank())PageSkeleton()
+ Text(if(dateRange==null)"最近 $days 天"else"$start — $end",fontSize=12.sp,color=muted)
+ if(overview==null&&issue.isBlank()&&mode!="overview")PageSkeleton()
  if(issue.isNotBlank())Panel{Text(issue,color=MaterialTheme.colorScheme.error);TextButton(onClick={retry++}){Text("重试")}}
  val root=overview
- if(root!=null)StatisticsShare(root,trend,days,mode,shareRequest,onShareConsumed)
- if(mode=="energy"){if(root!=null)EnergyAnalysis(root,trend,api,carId,days);return}
- if(root!=null)remember(root){statisticsMetricGroups(root).filter{it.key !in listOf("energy","efficiency")}}.forEach{group->Panel{SectionTitle((if(group.scope=="lifetime")"累计 · "else"周期 · ")+group.title,when(group.key){"overview"->Icons.Outlined.Dashboard;"trip"->Icons.Outlined.Route;"charge"->Icons.Outlined.EvStation;else->metricIcon(group.title)});Text(if(group.scope=="lifetime")"累计表现"else"最近 $days 天",fontSize=11.sp,color=muted);StatisticsCards(group.items,trend,days,group.scope)}}
+ if(root!=null)StatisticsShare(root,trend,days,mode,shareRequest,onShareConsumed,periodLabel=if(mode=="ad")"服务端智驾汇总 · 非周期增量"else"$start — $end")
+ if(mode=="energy"){if(root!=null)EnergyAnalysis(root,trend,api,carId,days,start to end);return}
+ if(mode=="ad"){if(root!=null)AssistedDrivingPage(root);return}
+ UsageOverviewInsights(api,carId,refreshRequest,root,trend,start to end,loading)
+ if(root!=null)StatisticsDataTable(statisticsMetricGroups(root).filter{it.key !in listOf("energy","efficiency")},trend,days,"所选周期数据表")
 
- val ad=root?.optJSONObject("adData")?.optJSONObject("summary");if(ad!=null)Panel{SectionTitle("辅助驾驶",Icons.Outlined.AutoMode);val pairs=listOf("adMileage" to "辅助驾驶里程 (km)","hnoaMileage" to "高速领航 (km)","cnoaMileage" to "城市领航 (km)","basicPilotMileage" to "基础辅助 (km)","apaCnt" to "自动泊车 (次)","avpCnt" to "代客泊车 (次)");for((key,label) in pairs){if(ad.has(key)&&!ad.isNull(key))Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(label,fontSize=12.sp,color=muted);Text(displayValue(key,ad.get(key)),fontSize=14.sp,fontWeight=FontWeight.SemiBold,color=ink)}}}
+
  val serverCharts=root?.optJSONObject("periodDashboard")?.optJSONArray("charts")?:JSONArray()
  for(i in 0 until serverCharts.length()){val chart=serverCharts.optJSONObject(i)?:continue;val points=chart.optJSONArray("points")?:continue;val key=chart.safeText("key");if(key=="drivingTime"){val values=(0 until points.length()).mapNotNull{n->val p=points.optJSONObject(n);val v=p?.optDouble("value",Double.NaN)?:Double.NaN;if(p!=null&&v.isFinite()&&v>=0)p.safeText("label") to v else null};if(values.sumOf{it.second}>0)DonutCard(chart.safeText("title",if(key=="drivingTime")"驾驶时段"else"能耗分布"),values,"%")}}
  val t=trend?.optJSONObject("drivingTrend")?:trend
- t?.optJSONArray("mileageStats")?.let{TrendChart("里程趋势","km",it,"mileage",.001,"date")}
- if(root!=null&&!loading)Text("统计范围：最近 $days 天；缺失数据保留为空。",fontSize=12.sp,color=muted)
+ if(start!=java.time.LocalDate.now().minusDays(6)||end!=java.time.LocalDate.now())t?.optJSONArray("mileageStats")?.let{InteractiveTrend("所选周期里程","km",chartSamples(it,"mileage",.001),calendarRange=start to end)}
+ if(root!=null&&!loading)Text((if(dateRange==null)"统计范围：最近 $days 天"else"统计范围：$start — $end")+"；缺失数据保留为空。",fontSize=12.sp,color=muted)
 }
 @Composable fun TrendChart(title:String,unit:String,rows:JSONArray,key:String,scale:Double,dateKey:String){InteractiveTrend(title,unit,chartSamples(rows,key,scale,dateKey))}
 

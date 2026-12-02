@@ -12,7 +12,7 @@ class StatisticsMetricGroupsTest {
   val four=arrayOf(metric("累计安全行驶",144,"天"),metric("累计总里程",12989,"km"),metric("统计期行程",105,"次"),metric("统计期时长","60时48分"))
   val root=JSONObject().put("periodDashboard",dashboard(*four)).put("lifetimeDashboard",dashboard(*four))
   val original=root.toString();val groups=statisticsMetricGroups(root)
-  assertEquals(2,groups.size);assertEquals(4,groups.sumOf{it.items.length()})
+  assertEquals(2,groups.size);assertEquals(6,groups.sumOf{it.items.length()})
   assertEquals("Must not mutate cached server response",original,root.toString())
  }
  @Test fun distinctPeriodAndLifetimeLabelsAreKeptEvenWithEqualValues(){

@@ -21,7 +21,7 @@ internal fun monthlyLedgerCost(entries:List<JSONObject>,month:YearMonth):Monthly
  Box(Modifier.fillMaxWidth().cardClick(enabled=enabled,onClick=onOpen)){ReferenceCard{
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(5.dp)){Icon(Icons.Outlined.AccountBalanceWallet,null,Modifier.size(17.dp),tint=accent);Text("用车账单",Modifier.weight(1f),fontSize=13.sp,fontWeight=FontWeight.Medium);Icon(Icons.Outlined.ChevronRight,null,Modifier.size(14.dp),tint=muted)}
   Text(cost?.let{"¥ "+numberText(it.cents/100.0,2)}?:"—",fontSize=23.sp,fontWeight=FontWeight.SemiBold,color=ink)
-  Text("本月已记费用",fontSize=11.sp,color=muted)
+  Text("本月账本费用",fontSize=11.sp,color=muted)
   Text(cost?.perKm(mileage)?.let{numberText(it,2)+" 元/km"}?:"每公里费用 · —",fontSize=12.sp,color=accent)
  }}
 }

@@ -3,6 +3,10 @@ package app.meridian.mobile
 import android.content.*
 import android.graphics.*
 import android.text.*
+import android.net.Uri
+import android.os.Build
+import android.os.Environment
+import android.provider.MediaStore
 import androidx.core.content.FileProvider
 import kotlinx.coroutines.*
 import org.json.JSONObject
@@ -16,8 +20,22 @@ internal suspend fun createTripPoster(data:JSONObject,insight:JSONObject?,privac
  val data=snapshot.data;val insight=snapshot.insight
  val width=1080;val navy=colors.text;val secondary=colors.muted;val blue=colors.accent
  fun paint(color:Int,size:Float=30f,bold:Boolean=false)=TextPaint(Paint.ANTI_ALIAS_FLAG).apply{this.color=color;textSize=size;typeface=Typeface.create("sans-serif",if(bold)Typeface.BOLD else Typeface.NORMAL)}
- val paragraph=insight?.safeText("summary").orEmpty().take(1200)
- val bodyLayout=if(paragraph.isNotBlank())StaticLayout.Builder.obtain(paragraph,0,paragraph.length,paint(navy,30f),888).setIncludePad(false).setLineSpacing(10f,1f).setMaxLines(12).setEllipsize(TextUtils.TruncateAt.END).build()else null
+ val insightBlocks=buildList {
+  if(privacy.protected){
+   protectedTripInsight(data).takeIf{it.isNotBlank()}?.let(::add)
+  }else if(insight!=null){
+   insight.safeText("summary").takeIf{it.isNotBlank()}?.let{add(alignTripInsightText(it,data))}
+   insight.optJSONArray("reasons")?.let{reasons->
+    for(i in 0 until minOf(reasons.length(),6)){
+     reasons.optString(i).takeIf{it.isNotBlank()&&it!="null"}?.let{add("• "+alignTripInsightText(it,data))}
+    }
+   }
+   insight.safeText("advice").takeIf{it.isNotBlank()}?.let{add("驾驶建议 · "+alignTripInsightText(it,data))}
+  }
+ }
+ val insightText=insightBlocks.joinToString("\n\n").take(2400)
+ val bodyLayout=if(insightText.isNotBlank())StaticLayout.Builder.obtain(insightText,0,insightText.length,paint(navy,30f),888)
+  .setIncludePad(false).setLineSpacing(8f,1f).setMaxLines(22).setEllipsize(TextUtils.TruncateAt.END).build()else null
  val infoBottom=1574f;val insightHeight=if(bodyLayout!=null)110+bodyLayout.height else 0
  val bitmap=Bitmap.createBitmap(width,(infoBottom+insightHeight+144).toInt(),Bitmap.Config.ARGB_8888);val canvas=Canvas(bitmap)
  canvas.drawColor(colors.background.first());if(colors.background.size>1)canvas.drawRect(0f,0f,width.toFloat(),bitmap.height.toFloat(),Paint(Paint.ANTI_ALIAS_FLAG).apply{shader=LinearGradient(0f,0f,width.toFloat(),bitmap.height.toFloat(),colors.background.toIntArray(),null,Shader.TileMode.CLAMP)})
@@ -50,9 +68,9 @@ internal suspend fun createTripPoster(data:JSONObject,insight:JSONObject?,privac
   Triple("行驶里程",numberText(tripDistance(data)),"km"),Triple("行驶时长",tripDurationText(data),""),
   Triple("平均速度",numberText(data.number("avgSpeed")),"km/h"),Triple("最高速度",numberText(data.number("maxSpeed")),"km/h"),
   Triple("行程能耗",numberText(data.number("tripEnergyConsumption")),"kWh/100km"),Triple("累计耗电",numberText(data.number("totalPowerConsumption")),"kWh"),
-  Triple("起止续航",numberText(data.number("startRemainingRange"))+" → "+numberText(data.number("endRemainingRange")),"km"),Triple("续航达成率",numberText(data.number("consumptionAchievementRate")),"%"))
+  Triple("起止续航",numberText(data.number("startRemainingRange"))+" → "+numberText(data.number("endRemainingRange")),"km"),Triple("续航达成率",numberText(tripAchievementRate(data)),"%"))
  metrics.forEachIndexed{i,(label,value,unit)->val x=60f+(i%2)*490;val y=814f+(i/2)*184;card(x,y,470f,164f);text(label,x+26,y+40,25f,secondary);text(value,x+26,y+100,if(value.length>10)34f else 42f,navy,true);text(unit,x+26,y+137,22f,blue)}
- if(bodyLayout!=null){card(60f,infoBottom,960f,insightHeight.toFloat());text("行程洞察",88f,infoBottom+47,29f,navy,true);canvas.save();canvas.translate(88f,infoBottom+74);bodyLayout.draw(canvas);canvas.restore()}
+ if(bodyLayout!=null){card(60f,infoBottom,960f,insightHeight.toFloat());text(if(privacy.protected)"行程洞察 · 数据摘要"else"行程洞察",88f,infoBottom+47,29f,navy,true);canvas.save();canvas.translate(88f,infoBottom+74);bodyLayout.draw(canvas);canvas.restore()}
  text("Meridian · 连接每一次出发",60f,bitmap.height-61f,25f,secondary)
  text("数据来自车辆服务",760f,bitmap.height-61f,22f,secondary)
  bitmap
@@ -66,3 +84,32 @@ suspend fun shareTripPoster(context:Context,bitmap:Bitmap,label:String="行程�
  }
  context.startActivity(Intent.createChooser(Intent(Intent.ACTION_SEND).apply{type="image/png";putExtra(Intent.EXTRA_STREAM,uri);clipData=ClipData.newUri(context.contentResolver,label,uri);addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)},"分享$label"))
 }
+
+
+internal suspend fun saveTripPoster(context: Context, bitmap: Bitmap, destination: Uri? = null) =
+ withContext(Dispatchers.IO) {
+  val resolver = context.contentResolver
+  if(destination != null){
+   val output = resolver.openOutputStream(destination, "w") ?: error("无法打开保存位置")
+   output.use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) { "图片保存失败" } }
+   return@withContext
+  }
+  check(Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q)
+  val values = ContentValues().apply {
+   put(MediaStore.Images.Media.DISPLAY_NAME, "Meridian-trip-${UUID.randomUUID()}.png")
+   put(MediaStore.Images.Media.MIME_TYPE, "image/png")
+   put(MediaStore.Images.Media.RELATIVE_PATH, "${Environment.DIRECTORY_PICTURES}/Meridian")
+   put(MediaStore.Images.Media.IS_PENDING, 1)
+  }
+  val uri = resolver.insert(MediaStore.Images.Media.EXTERNAL_CONTENT_URI, values) ?: error("无法创建相册图片")
+  try {
+   val output = resolver.openOutputStream(uri) ?: error("无法打开相册图片")
+   output.use { check(bitmap.compress(Bitmap.CompressFormat.PNG, 100, it)) { "图片保存失败" } }
+   check(resolver.update(uri, ContentValues().apply { put(MediaStore.Images.Media.IS_PENDING, 0) }, null, null) > 0) {
+    "无法将图片发布到相册"
+   }
+  } catch (error: Exception) {
+   runCatching { resolver.delete(uri, null, null) }
+   throw error
+  }
+ }

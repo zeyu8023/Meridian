@@ -4,8 +4,8 @@ import android.content.Context
 import androidx.compose.ui.graphics.Color
 import org.json.JSONArray
 
-internal val homeCardIds=listOf("vehicle","range","summary","condition","ledger","sentry","temperature","brief","recentTrip","recentCharge","analysis","trends","driving","energyTrend","efficiency","time","comparison","dailyAverage","charging","history","report")
-internal fun normalizedHomeOrder(input:List<String>):List<String>{val clean=(input.filter{it in homeCardIds}.distinct()+homeCardIds).distinct().toMutableList();if("ledger" !in input){clean.remove("ledger");clean.add((clean.indexOf("condition")+1).coerceIn(0,clean.size),"ledger")};return clean}
+internal val homeCardIds=listOf("vehicle","range","summary","condition","ledger","tyres","sentry","temperature","brief","recentTrip","recentCharge","analysis","trends","driving","energyTrend","efficiency","time","comparison","dailyAverage","charging","history","report")
+internal fun normalizedHomeOrder(input:List<String>):List<String>{val clean=(input.filter{it in homeCardIds}.distinct()+homeCardIds).distinct().toMutableList();if("ledger" !in input){clean.remove("ledger");clean.add((clean.indexOf("condition")+1).coerceIn(0,clean.size),"ledger")};if("tyres" !in input){clean.remove("tyres");clean.add(clean.indexOf("ledger")+1,"tyres")};return clean}
 internal fun moveHomeCard(order:List<String>,from:String,to:String):List<String>{val clean=normalizedHomeOrder(order).toMutableList();val a=clean.indexOf(from);val b=clean.indexOf(to);if(a>=0&&b>=0&&a!=b){clean.removeAt(a);clean.add(b,from)};return clean}
 internal val homeHalfCards=setOf("recentTrip","recentCharge","history","report","trends","driving")
 internal fun homeSpan(id:String)=when(id){"condition","ledger","sentry","temperature"->3;in homeHalfCards->3;else->6}

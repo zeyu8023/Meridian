@@ -22,4 +22,21 @@ class SharePrivacyTest {
   val result=prepareShareSnapshot(trip(),JSONObject().put("summary","完整洞察"),SharePrivacy(false,false,false))
   assertEquals("私人住址A",result.data.getString("startLocation"));assertEquals(2,trackPositions(result.data).size);assertEquals("完整洞察",result.insight!!.getString("summary"));assertFalse(result.data.has("vin"))
  }
+ @Test fun structuredRateReplacesOnlyTheExplicitAchievementInInsight() {
+  val trip = trip().put("consumptionAchievementRate", 86)
+  val source = "续航达成率约为 **78.5%**，电量剩余 52%。"
+  assertEquals("续航达成率约为 **86%**，电量剩余 52%。", alignTripInsightText(source, trip))
+  assertEquals(source, alignTripInsightText(source, trip()))
+ }
+ @Test fun protectedInsightUsesOnlyStructuredNonIdentifyingMetrics() {
+  val snapshot = prepareShareSnapshot(
+   trip().put("consumptionAchievementRate", 86),
+   JSONObject().put("summary", "私人住址A，08:12到达"), SharePrivacy()
+  )
+  assertNull(snapshot.insight)
+  val summary = protectedTripInsight(snapshot.data)
+  assertTrue(summary.contains("续航达成率 86%"))
+  assertFalse(summary.contains("私人住址A"))
+  assertFalse(summary.contains("08:12"))
+ }
 }

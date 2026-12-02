@@ -32,12 +32,12 @@ fun regionName(s:String)=s.replace(Regex("(维吾尔自治区|壮族自治区|�
  Row(Modifier.fillMaxWidth().statusBarsPadding().padding(horizontal=10.dp,vertical=8.dp),verticalAlignment=Alignment.CenterVertically){QuietIconButton(Icons.Outlined.ArrowBack,"返回",onBack);Text(title,fontSize=18.sp,lineHeight=26.sp,color=ink,maxLines=1,overflow=androidx.compose.ui.text.style.TextOverflow.Ellipsis,modifier=Modifier.weight(1f));action?.invoke()}
 }
 
-@Composable fun FootprintPage(api:Api,carId:Any,onBack:()->Unit){
+@Composable fun FootprintPage(api:Api,carId:Any,initialDays:Int=30,initialRange:Pair<LocalDate,LocalDate>?=null,onBack:()->Unit){
  var regionBrowser by remember{mutableStateOf(false)}
  var dateTarget by remember{mutableStateOf<Boolean?>(null)}
- val context=LocalContext.current;var customStart by remember{mutableStateOf<LocalDate?>(null)};var customEnd by remember{mutableStateOf<LocalDate?>(null)};var rangeSheet by remember{mutableStateOf(false)}
+ val context=LocalContext.current;var customStart by remember{mutableStateOf<LocalDate?>(initialRange?.first)};var customEnd by remember{mutableStateOf<LocalDate?>(initialRange?.second)};var rangeSheet by remember{mutableStateOf(false)}
  if(dateTarget!=null)FlowDatePicker((if(dateTarget==true)customStart else customEnd)?:LocalDate.now(),{dateTarget=null}){if(dateTarget==true)customStart=it else customEnd=it;dateTarget=null}
- var kind by remember{mutableStateOf("cities")};var days by remember{mutableIntStateOf(30)};var refresh by remember{mutableIntStateOf(0)}
+ var kind by remember{mutableStateOf("cities")};var days by remember{mutableIntStateOf(if(initialRange!=null)-1 else initialDays)};var refresh by remember{mutableIntStateOf(0)}
  var level by remember{mutableStateOf("NATION")};var province by remember{mutableStateOf("")};var city by remember{mutableStateOf("")}
  var tracks by remember(carId){mutableStateOf<JSONObject?>(null)};var nation by remember(carId){mutableStateOf<JSONObject?>(null)};var error by remember{mutableStateOf("")};var loading by remember{mutableStateOf(false)}
  var record by remember{mutableStateOf<JSONObject?>(null)};var selection by remember{mutableStateOf<JSONObject?>(null)};var regionDetail by remember{mutableStateOf<JSONObject?>(null)};var detailPage by remember{mutableIntStateOf(1)};var detailLoading by remember{mutableStateOf(false)};var detailError by remember{mutableStateOf("")};var detailRetry by remember{mutableIntStateOf(0)};val scope=rememberCoroutineScope()
@@ -74,15 +74,15 @@ fun regionName(s:String)=s.replace(Regex("(维吾尔自治区|壮族自治区|�
     val init=current?.optJSONObject("initialization")
     if(init?.optBoolean("needsHistoricalInitialization")==true||init?.safeText("status")=="RUNNING")Panel{Text(init.safeText("message","历史足迹待补全"),fontSize=14.sp,color=muted);Button(onClick={scope.launch{try{api.call("/car/trip/cityFootprint/initialize",JSONObject().put("carId",carId));refresh++}catch(e:Exception){if(e is CancellationException)throw e;error=e.message?:"补全失败"}}},enabled=init.safeText("status")!="RUNNING"){Text("补全历史足迹")}}
     if(init?.safeText("status")=="RUNNING")LaunchedEffect(refresh){delay(2000);refresh++}
-    Panel{SectionTitle(if(level=="NATION")"到访省份"else if(level=="PROVINCE")"到访城市"else"到访区县",Icons.Outlined.TravelExplore);if(regions.length()==0&&!loading)Text("当前范围暂无足迹",color=muted,fontSize=14.sp);regions.objects().sortedByDescending{it.optInt("visitTripCount")}.forEach{r->Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable{drill(r.safeText("name"))}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(r.safeText("name"),color=ink,fontSize=14.sp);Text("最近到访 "+prettyTime(r.safeText("lastVisitTime","—")),fontSize=12.sp,color=muted)};Text(r.safeText("visitTripCount","—")+" 次",fontSize=15.sp,color=accent);Icon(Icons.Outlined.ChevronRight,null,tint=muted,modifier=Modifier.size(18.dp))}}}
+    Panel{SectionTitle(if(level=="NATION")"到访省份"else if(level=="PROVINCE")"到访城市"else"到访区县",Icons.Outlined.TravelExplore);if(regions.length()==0&&!loading)Text("当前范围暂无足迹",color=muted,fontSize=14.sp);regions.objects().sortedByDescending{it.optInt("visitTripCount")}.forEach{r->Row(Modifier.fillMaxWidth().clip(RoundedCornerShape(14.dp)).clickable{drill(r.safeText("name"))}.padding(vertical=12.dp),verticalAlignment=Alignment.CenterVertically){Column(Modifier.weight(1f)){Text(if(PrivacyMode.enabled&&level=="CITY")"区县 *****"else r.safeText("name"),color=ink,fontSize=14.sp);Text("最近到访 "+prettyTime(r.safeText("lastVisitTime","—")),fontSize=12.sp,color=muted)};Text(r.safeText("visitTripCount","—")+" 次",fontSize=15.sp,color=accent);Icon(Icons.Outlined.ChevronRight,null,tint=muted,modifier=Modifier.size(18.dp))}}}
    }else{
     val routes=tracks?.optJSONArray("frequentRoutes")?.objects()?:emptyList();val all=tracks?.optJSONArray("tracks")?.objects()?:emptyList();val routeKey:(String)->String={v->v.replace("中国","").replace("省","").replace(Regex("\\s+"),"")};val frequentNames=routes.take(5).map{routeKey(it.safeText("routeName"))}.toSet();val filtered=if(kind=="frequent")all.filter{routeKey(it.safeText("startLocation")+" → "+it.safeText("endLocation"))in frequentNames||routeKey(it.safeText("routeName"))in frequentNames}else all
     NativeFootprintMap(remember(filtered){JSONObject().put("tracks",JSONArray(filtered))},null,"","",""){}
     val summary=tracks?.optJSONObject("summary")
     HomeGlass{Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceEvenly){MiniMetric("轨迹里程",summary?.opt("totalMileageKm"),"km");MiniMetric("轨迹行程",summary?.opt("trackTrips"),"次");MiniMetric("平均速度",summary?.opt("avgSpeedKmh"),"km/h")};if(summary?.has("totalDurationMinutes")==true)Text("累计驾驶 "+durationText((summary.optDouble("totalDurationMinutes")*60000).toLong()),fontSize=13.sp,color=muted)}
-    if(kind=="frequent")Panel{SectionTitle("高频路线",Icons.Outlined.Route);routes.forEach{r->Text(r.safeText("routeName"),fontSize=15.sp,color=ink);Text(r.safeText("tripCount",r.safeText("count","—"))+" 次",fontSize=13.sp,color=muted)}}
+    if(kind=="frequent")Panel{SectionTitle("高频路线",Icons.Outlined.Route);routes.forEach{r->Text(privateRouteLabel(r.safeText("routeName")),fontSize=15.sp,color=ink);Text(r.safeText("tripCount",r.safeText("count","—"))+" 次",fontSize=13.sp,color=muted)}}
     if(filtered.isEmpty()&&!loading)Panel{Text("当前范围暂无轨迹记录",color=muted)}
-    filtered.forEach{r->ActionPanel(r.safeText("startLocation","出发地")+" → "+r.safeText("endLocation","目的地"),Icons.Outlined.Route,{scope.launch{detailLoading=true;detailError="";try{record=api.call("/car/trip/getDetail",JSONObject().put("tripId",r.opt("tripId")?:r.opt("id"))).optJSONObject("data")}catch(e:Exception){if(e is CancellationException)throw e;detailError=e.message?:"行程详情读取失败"}finally{detailLoading=false}}}){Text(prettyTime(r.safeText("tripStartTime")),fontSize=13.sp,color=muted);Text(homeValue((r.opt("drivingMileage")as?Number)?.toDouble()?.div(1000))+" km",color=accent,fontSize=14.sp)}}
+    filtered.forEach{r->ActionPanel(privateRouteLabel(r.safeText("startLocation","出发地")+" → "+r.safeText("endLocation","目的地")),Icons.Outlined.Route,{scope.launch{detailLoading=true;detailError="";try{record=api.call("/car/trip/getDetail",JSONObject().put("tripId",r.opt("tripId")?:r.opt("id"))).optJSONObject("data")}catch(e:Exception){if(e is CancellationException)throw e;detailError=e.message?:"行程详情读取失败"}finally{detailLoading=false}}}){Text(prettyTime(r.safeText("tripStartTime")),fontSize=13.sp,color=muted);Text(homeValue((r.opt("drivingMileage")as?Number)?.toDouble()?.div(1000))+" km",color=accent,fontSize=14.sp)}}
    }
    if(selection==null){if(detailLoading)FlowLoading(Modifier.fillMaxWidth());if(detailError.isNotBlank())Text(detailError,color=MaterialTheme.colorScheme.error,fontSize=14.sp)}
  }
@@ -96,7 +96,7 @@ fun regionName(s:String)=s.replace(Regex("(维吾尔自治区|壮族自治区|�
   OutlinedButton(onClick={dateTarget=false}){Text("结束日期 · "+(customEnd?:"请选择"))}
   if(customStart!=null&&customEnd!=null&&customStart!!>customEnd!!)Text("开始日期不能晚于结束日期",color=MaterialTheme.colorScheme.error,fontSize=14.sp)
  }},confirmButton={Button(onClick={days=-1;rangeSheet=false},enabled=customStart!=null&&customEnd!=null&&customStart!!<=customEnd!!){Text("应用日期")}})
- if(selection!=null)FlowDetailPanel(onDismiss={selection=null;regionDetail=null;detailError=""},title={Text(selection!!.safeText("name")+" · 到访行程")},confirm={CinemaTextButton(onClick={selection=null;regionDetail=null;detailError=""}){Text("完成")}},body={
+ if(selection!=null)FlowDetailPanel(onDismiss={selection=null;regionDetail=null;detailError=""},title={Text(if(PrivacyMode.enabled)"区县到访行程"else selection!!.safeText("name")+" · 到访行程")},confirm={CinemaTextButton(onClick={selection=null;regionDetail=null;detailError=""}){Text("完成")}},body={
   Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(12.dp)){
    when{
     detailLoading->FlowLoading(Modifier.fillMaxWidth())
@@ -113,7 +113,7 @@ fun regionName(s:String)=s.replace(Regex("(维吾尔自治区|壮族自治区|�
        try{record=api.call("/car/trip/getDetail",JSONObject().put("tripId",r.get("id"))).optJSONObject("data")}catch(e:Exception){if(e is CancellationException)throw e;detailError=e.message?:"行程详情读取失败"}
       }}.padding(14.dp),verticalArrangement=Arrangement.spacedBy(6.dp)){
        Text(prettyTime(r.safeText("tripStartTime")),color=muted,fontSize=13.sp)
-       Text(r.safeText("startLocation","出发地")+" → "+r.safeText("endLocation","目的地"),color=ink,fontSize=15.sp)
+       Text(privateRouteLabel(r.safeText("startLocation","出发地")+" → "+r.safeText("endLocation","目的地")),color=ink,fontSize=15.sp)
        Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){
         Text(homeValue((r.opt("drivingMileage")as?Number)?.toDouble()?.div(1000))+" km",color=accent,fontSize=14.sp)
         Icon(Icons.Outlined.ChevronRight,"查看行程详情",tint=muted,modifier=Modifier.size(18.dp))

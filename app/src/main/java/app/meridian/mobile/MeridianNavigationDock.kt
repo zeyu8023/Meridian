@@ -62,16 +62,12 @@ import kotlin.math.roundToInt
     }
    }
 
-
-   Box(Modifier.fillMaxWidth().offset(y=(-6).dp),contentAlignment=Alignment.TopCenter){Box(Modifier.size(50.dp).clickable(interactionSource=remember{androidx.compose.foundation.interaction.MutableInteractionSource()},indication=null){select(2)}.clearAndSetSemantics{},contentAlignment=Alignment.Center){AssistantOrb(size=48.dp,quiet=true)}}
-
-
   }
  }
 }
 @Composable private fun DockItems(tab:Int,accentIndex:Int?,foreground:Color,highlight:Color,modifier:Modifier,onTab:(Int)->Unit,mirror:Boolean=false){
  val labels=listOf("爱车","行程","AI助手","统计","我的");val icons=listOf(Icons.Filled.DirectionsCar,Icons.Filled.Route,Icons.Filled.AutoAwesome,Icons.Filled.BarChart,Icons.Filled.Person)
  Row(modifier){labels.forEachIndexed{i,label->Column(Modifier.weight(1f).fillMaxHeight().semantics{contentDescription=label}.then(if(mirror)Modifier else Modifier.selectable(selected=tab==i,role=Role.Tab,onClick={onTab(i)})),horizontalAlignment=Alignment.CenterHorizontally,verticalArrangement=Arrangement.Center){
-  Box(Modifier.size(34.dp),contentAlignment=Alignment.Center){if(i==2)Spacer(Modifier.size(34.dp))else Icon(icons[i],null,tint=if(accentIndex==i)highlight else foreground,modifier=Modifier.size(24.dp))};if(LocalAppearance.current.showNavigationLabels){Spacer(Modifier.height(3.dp));Text(label,color=if(accentIndex==i)highlight else foreground,fontSize=12.sp,lineHeight=16.sp,fontWeight=FontWeight.Medium)}
+  Box(Modifier.size(34.dp),contentAlignment=Alignment.Center){if(i==2)AssistantOrb(size=34.dp,quiet=true)else Icon(icons[i],null,tint=if(accentIndex==i)highlight else foreground,modifier=Modifier.size(24.dp))};if(LocalAppearance.current.showNavigationLabels){Spacer(Modifier.height(3.dp));Text(label,color=if(accentIndex==i)highlight else foreground,fontSize=12.sp,lineHeight=16.sp,fontWeight=FontWeight.Medium)}
  }}}
 }

@@ -17,3 +17,9 @@ internal fun cityOnlyAddress(value:String):String{
 internal fun privateAddress(value:String)=if(PrivacyMode.enabled)cityOnlyAddress(value)else value
 internal fun addressField(key:String)=key.lowercase().let{it.contains("address")||it in setOf("location","carlocation","locationname","startlocation","endlocation","startlocationname","endlocationname","fromlocation","tolocation")}
 internal fun privateProse(value:String):String=if(!PrivacyMode.enabled)value else redactKnownPlaces(value,PrivacyAddressBook.places).replace(Regex("[\\p{IsHan}]{2,}市[^\\s，。；！？、\\n<>]*")){cityOnlyAddress(it.value)}
+
+internal fun privateRouteLabel(value:String):String {
+ if(!PrivacyMode.enabled)return value
+ val parts=value.split(Regex("\\s*(?:→|->|➜|➡)\\s*"),limit=2)
+ return if(parts.size==2)parts.joinToString(" → ",transform=::cityOnlyAddress)else privateProse(value)
+}

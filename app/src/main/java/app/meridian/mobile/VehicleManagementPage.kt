@@ -91,7 +91,7 @@ import org.json.*
   listOf("/car/syncDayTripData" to "近期行程","/car/syncTripMonthStatsData" to "月度报告","/car/syncAllTripData" to "全部历史行程").forEach{(path,title)->CinemaOutlineButton({submitSync(path,JSONObject().put("id",syncCar!!.get("id")))},Modifier.fillMaxWidth(),enabled=!action.busy){Text("同步$title")}}
   CinemaOutlineButton({action.run{months=api.call("/car/syncAvailableMonths",JSONObject().put("id",syncCar!!.get("id"))).optJSONArray("data")?:JSONArray();month=months?.optString(0).orEmpty()}},Modifier.fillMaxWidth(),enabled=!action.busy){Text("选择指定月份同步")}
   months?.let{values->if(values.length()==0)Text("服务端暂无可同步月份",fontSize=12.sp,color=muted)else{
-   values.let{(0 until it.length()).map{n->it.getString(n)}}.forEach{m->CinemaChoice(month==m,{month=m},{Text(m)},Modifier.fillMaxWidth())}
+   values.let{(0 until it.length()).map{n->it.getString(n)}}.forEach{m->CinemaChoice(month==m,{month=m},{Text(if(m.replace("-","")==java.time.YearMonth.now().format(java.time.format.DateTimeFormatter.ofPattern("yyyyMM")))"$m · 当月"else m)},Modifier.fillMaxWidth())}
    CinemaButton({submitSync("/car/syncSpecifiedMonthData",JSONObject().put("id",syncCar!!.get("id")).put("month",month))},Modifier.fillMaxWidth(),enabled=month.isNotBlank()&&!action.busy){Text("同步所选月份")}
   }}
   ServerNotice(action)

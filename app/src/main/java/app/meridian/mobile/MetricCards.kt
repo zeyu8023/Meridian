@@ -37,7 +37,7 @@ fun statisticsMetricGroups(root:JSONObject):List<StatisticsMetricGroup> {
    for(item in group.optJSONArray("items")?.objects().orEmpty()){
     val label=item.safeText("label").trim();val key=item.safeText("key").ifBlank{item.safeText("code")}.ifBlank{label}
     val declared=item.safeText("scope")
-    val itemScope=when{declared in listOf("period","lifetime")->declared;label.contains("累计")->"lifetime";label.contains("统计期")->"period";else->scope}
+    val itemScope=when{declared in listOf("period","lifetime")->declared;label.contains("累计")->"lifetime";else->scope}
     val identity=itemScope+"|"+groupKey.ifBlank{title}
     val raw=item.opt("value");val canonical=when(raw){null,JSONObject.NULL->"missing";is Number->raw.toDouble().toString();else->raw.toString().trim()}
     val metricId=identity+"|"+key+"|"+item.safeText("unit")+"|"+canonical

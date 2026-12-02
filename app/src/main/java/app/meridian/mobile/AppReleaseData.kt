@@ -28,7 +28,7 @@ internal fun appVersion(value:String):AppVersion?{
  if(pre.any{it.isEmpty()})return null
  return AppVersion(parts,pre)
 }
-internal data class AppReleaseAsset(val name:String,val url:String,val bytes:Long)
+internal data class AppReleaseAsset(val name:String,val url:String,val bytes:Long,val sha256:String?=null)
 internal data class AppRelease(val tag:String,val title:String,val notes:String,val publishedAt:String,val preview:Boolean,val assets:List<AppReleaseAsset>){
  val version get()=appVersion(tag)!!
  val page get()="$APP_RELEASES_URL/tag/$tag"
@@ -42,7 +42,7 @@ internal fun parseAppReleases(raw:JSONArray):List<AppRelease> = raw.objects().ma
  if(release.optBoolean("draft")||appVersion(tag)==null)return@mapNotNull null
  val assets=release.optJSONArray("assets")?.objects().orEmpty().mapNotNull{asset->
   val name=asset.safeText("name");val url=asset.safeText("browser_download_url")
-  if(!name.endsWith(".apk",true)||!trustedAppDownload(url))null else AppReleaseAsset(name,url,asset.optLong("size").coerceAtLeast(0))
+  if(!name.endsWith(".apk",true)||!trustedAppDownload(url))null else AppReleaseAsset(name,url,asset.optLong("size").coerceAtLeast(0),updateSha256(asset.safeText("digest")))
  }
  AppRelease(tag,release.safeText("name").ifBlank{tag},release.safeText("body").take(40_000),release.safeText("published_at"),release.optBoolean("prerelease"),assets)
 }.distinctBy{it.tag}.sortedWith(compareByDescending<AppRelease>{it.version}).take(30)

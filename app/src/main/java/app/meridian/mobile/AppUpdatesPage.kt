@@ -69,17 +69,10 @@ import org.json.JSONObject
     if(cachedResult&&!busy)Text("当前显示已缓存的发布信息，可点击检查更新联网确认。",style=UiType.metadata,color=muted)
     if(issue.isNotBlank())Text(issue+(if(releases.isNotEmpty())"。下方保留上次读取的日志。"else""),style=UiType.metadata,color=MaterialTheme.colorScheme.error)
     if(busy)FlowLoading(label="正在连接 GitHub…")
-    Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
-     CinemaOutlineButton({request++},Modifier.weight(1f),enabled=!busy){Text("检查更新")}
-     CinemaButton({
-      open(download?.url?:latest?.page?:APP_RELEASES_URL)
-     },Modifier.weight(1f),enabled=!busy&&latest!=null&&issue.isBlank()){
-      Icon(Icons.Outlined.Download,null,Modifier.size(18.dp));Text(if(download==null)"发布页面"else if(newer)"下载更新"else"下载版本")
-     }
-    }
+    InAppUpdateDownload(latest,download,newer,busy,{request++},{open(latest?.page?:APP_RELEASES_URL)})
     if(download!=null)Text("适配安装包 · "+(if(download.name.contains("armeabi",true))"ARM32"else if(download.name.contains("universal",true))"通用版"else"ARM64")+" · "+numberText(download.bytes/1048576.0,1)+" MiB",style=UiType.metadata,color=muted)
     else if(latest!=null)Text("当前架构暂无匹配安装包，将打开发布页面。",style=UiType.metadata,color=muted)
-    Text("通过 GitHub Releases 获取公开版本信息，不发送账号或车辆数据。下载由浏览器处理，安装需你确认。",style=UiType.metadata,color=muted)
+    Text("通过 GitHub Releases 获取公开版本信息，不发送账号或车辆数据。更新在 App 内下载并校验，完成后打开系统安装界面。首次可能需要允许 Meridian 安装应用。",style=UiType.metadata,color=muted)
    }
   }
   item{SectionTitle("更新日志",Icons.Outlined.History)}

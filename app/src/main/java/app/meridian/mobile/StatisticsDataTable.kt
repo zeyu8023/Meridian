@@ -63,16 +63,7 @@ internal fun metricTableRows(items:JSONArray,scope:String="period")=items.object
 }
 
 @Composable internal fun StatisticsInlineTabs(options:List<Pair<String,String>>,selected:String,onSelect:(String)->Unit,modifier:Modifier=Modifier,category:Boolean=false){
- val shape=RoundedCornerShape(if(category)13.dp else 10.dp)
- val equal=category&&options.size<=4
- Row(modifier.background(softWash,shape).padding(3.dp).selectableGroup().then(if(equal)Modifier else Modifier.horizontalScroll(rememberScrollState())),horizontalArrangement=Arrangement.spacedBy(3.dp)){
-  options.forEach{(id,label)->
-   val source=remember{androidx.compose.foundation.interaction.MutableInteractionSource()}
-   Box(Modifier.then(if(equal)Modifier.weight(1f)else if(category)Modifier.widthIn(min=76.dp)else Modifier).heightIn(min=40.dp).motionPress(source).clip(shape).background(if(id==selected)glassWhite else androidx.compose.ui.graphics.Color.Transparent).selectable(selected=id==selected,role=Role.Tab,interactionSource=source,indication=null){onSelect(id)}.padding(horizontal=if(category)16.dp else 10.dp,vertical=10.dp),contentAlignment=Alignment.Center){
-    Text(label,fontSize=if(category)14.sp else 12.sp,lineHeight=20.sp,fontWeight=if(id==selected)FontWeight.SemiBold else FontWeight.Normal,color=if(id==selected)readableTint(accent,glassWhite)else muted)
-   }
-  }
- }
+ GlassSegmentedControl(options,selected,onSelect,modifier,equal=category&&options.size<=4,small=!category)
 }
 
 @Composable internal fun StatisticsRows(rows:List<StatisticsTableRow>,trend:JSONObject?=null,scope:String="lifetime"){

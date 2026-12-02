@@ -34,9 +34,9 @@ import java.time.LocalDate
 
 @Composable internal fun EnergyPerformanceCard(root:JSONObject,range:Pair<LocalDate,LocalDate>){
  val rootGroups=statisticsMetricGroups(root).filter{it.key in listOf("energy","efficiency")}
- val options=buildList{add("period" to "所选周期");if(rootGroups.any{it.scope=="lifetime"})add("lifetime" to "累计")}
+ val options=buildList{if(rootGroups.any{it.scope=="period"})add("period" to "所选周期");if(rootGroups.any{it.scope=="lifetime"})add("lifetime" to "累计")}
  var mode by remember(range){mutableStateOf("period")}
- val current=mode.takeIf{value->options.any{it.first==value}}?:"period"
+ val current=mode.takeIf{value->options.any{it.first==value}}?:options.firstOrNull()?.first?:"period"
  val rows=rootGroups.filter{it.scope==current}.flatMap{metricTableRows(it.items,current)}
  val hero=rows.firstOrNull{it.label=="平均能耗"||it.label=="平均电耗"}?:rows.firstOrNull()
  Panel{

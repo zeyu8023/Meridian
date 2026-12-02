@@ -23,7 +23,7 @@ internal val LocalControlSettings=staticCompositionLocalOf{false}
 internal val LocalFooterAction=staticCompositionLocalOf{false}
 internal val LocalFooterPrimary=staticCompositionLocalOf{false}
 internal object UiSpace{val cardRadius=22.dp;val controlRadius=16.dp;val touch=48.dp}
-private val ControlShape=RoundedCornerShape(16.dp)
+private val ControlShape=RoundedCornerShape(50)
 internal object UiType{val label=TextStyle(fontSize=14.sp,lineHeight=20.sp);val metadata=TextStyle(fontSize=12.sp,lineHeight=18.sp)}
 @Composable internal fun Modifier.motionPress(source:MutableInteractionSource):Modifier{val pressed by source.collectIsPressedAsState();val motion=LocalAppMotion.current;val scale=animateFloatAsState(if(pressed).972f else 1f,if(motion.full)spring(dampingRatio=if(pressed)1f else .82f,stiffness=if(pressed)1100f else 430f)else snap(),label="flow-control-pressure");return graphicsLayer{scaleX=scale.value;scaleY=scale.value}}
 
@@ -44,17 +44,13 @@ internal object UiType{val label=TextStyle(fontSize=14.sp,lineHeight=20.sp);val 
 @Composable private fun CinemaAction(onClick: () -> Unit, modifier: Modifier, enabled: Boolean, fill: Color, ink: Color,
     shape: Shape = ControlShape, outlined: Boolean = false, minWidth: Dp = 48.dp, primary:Boolean=false, content: @Composable RowScope.() -> Unit) {
     val compact = LocalPlayerMenu.current
-    val settings=LocalControlSettings.current
-    val buttonShape=if(settings)RoundedCornerShape(14.dp) else shape
+    val buttonShape=shape
     val interaction = remember { MutableInteractionSource() }; val pressed by interaction.collectIsPressedAsState()
-    val filled=true
-    val backdrop=if(!settings && !compact && !LocalInsideGlassChrome.current && LocalAppearance.current.glass && androidx.compose.ui.platform.LocalView.current.parent !is androidx.compose.ui.window.DialogWindowProvider)LocalControlBackdrop.current else null
     Box(modifier.then(if(LocalFooterAction.current)Modifier.fillMaxWidth()else Modifier).defaultMinSize(minWidth=minWidth,minHeight=if(compact)34.dp else UiSpace.touch)
         .motionPress(interaction).alpha(if(enabled)1f else .4f).clip(buttonShape)
         .clickable(interactionSource=interaction,indication=null,enabled=enabled,role=Role.Button,onClick=onClick),contentAlignment=Alignment.Center) {
         SharedGlassControl(buttonShape,Modifier.matchParentSize(),if(primary&&LocalAppearance.current.glass)Color.Transparent else fill,pressed)
         if(primary&&LocalAppearance.current.glass)Box(Modifier.matchParentSize().background(Brush.verticalGradient(listOf(fill.copy(alpha=if(LocalLiusuDark.current).34f else .25f),fill.copy(alpha=if(LocalLiusuDark.current).22f else .16f)))).border(.8.dp,fill.copy(alpha=.44f),buttonShape))
-        if(outlined && backdrop==null)Box(Modifier.matchParentSize().border(.7.dp,glassEdge,buttonShape))
         Row(Modifier.background(if(pressed)ink.copy(alpha=.04f) else Color.Transparent)
             .padding(horizontal=if(compact)11.dp else 15.dp,vertical=if(compact)6.dp else 9.dp),
             horizontalArrangement=Arrangement.Center,verticalAlignment=Alignment.CenterVertically) {
@@ -86,7 +82,7 @@ internal object UiType{val label=TextStyle(fontSize=14.sp,lineHeight=20.sp);val 
 @Composable internal fun SharedGlassControl(shape:Shape,modifier:Modifier=Modifier,tint:Color=Color.Transparent,pressed:Boolean=false){
  val backdrop=LocalControlBackdrop.current;val glass=LocalAppearance.current.glass
  if(LocalInsideGlassChrome.current)Box(modifier.background(tint.copy(alpha=tint.alpha*.12f)))
- else if(glass&&backdrop!=null)GlassChrome(backdrop,modifier,shape,elevated=false,pressed=pressed){Box(Modifier.matchParentSize().background(tint.copy(alpha=tint.alpha*.12f)))}
+ else if(glass&&backdrop!=null)GlassChrome(backdrop,modifier,shape,elevated=false,lens=true,cover=.14f,pressed=pressed){Box(Modifier.matchParentSize().background(tint.copy(alpha=tint.alpha*.12f)))}
  else if(glass)Box(modifier.cinemaGlass(shape,tint))
  else Box(modifier.background(if(tint.alpha==0f)softWash else tint,shape).border(.6.dp,glassEdge,shape))
 }
@@ -95,7 +91,7 @@ internal object UiType{val label=TextStyle(fontSize=14.sp,lineHeight=20.sp);val 
     val ink=if(selected)readableTint(accent,glassWhite) else MaterialTheme.colorScheme.onSurface
     val compact=LocalPlayerMenu.current
     val settings=LocalControlSettings.current
-    val choiceShape=if(settings)RoundedCornerShape(12.dp) else ControlShape
+    val choiceShape=RoundedCornerShape(18.dp)
     val interaction=remember{MutableInteractionSource()}
     val pressed by interaction.collectIsPressedAsState()
     val backdrop=if(!settings && !compact && !LocalInsideGlassChrome.current && LocalAppearance.current.glass && androidx.compose.ui.platform.LocalView.current.parent !is androidx.compose.ui.window.DialogWindowProvider)LocalControlBackdrop.current else null
@@ -107,7 +103,7 @@ internal object UiType{val label=TextStyle(fontSize=14.sp,lineHeight=20.sp);val 
     Box(modifier.heightIn(min=if(compact)34.dp else UiSpace.touch).motionPress(interaction).alpha(if(enabled)1f else GlassSpec.disabled).clip(choiceShape)
         .selectable(selected=selected,enabled=enabled,role=Role.RadioButton,interactionSource=interaction,indication=null,onClick=onClick),contentAlignment=Alignment.Center) {
         SharedGlassControl(choiceShape,Modifier.matchParentSize(),fill,pressed)
-        Box(Modifier.matchParentSize().border(.7.dp,edge,choiceShape))
+        if(selected)Box(Modifier.matchParentSize().background(accent.copy(alpha=.11f),choiceShape))
         Row(Modifier.padding(horizontal=12.dp,vertical=if(compact)6.dp else 10.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(7.dp,Alignment.CenterHorizontally)) {
             if(selected || settings)Icon(Icons.Outlined.Check,null,Modifier.size(15.dp).graphicsLayer {
                 alpha=selection.value

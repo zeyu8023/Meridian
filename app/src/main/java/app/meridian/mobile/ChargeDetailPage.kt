@@ -19,7 +19,7 @@ import kotlinx.coroutines.CancellationException
  var error by remember(initial){mutableStateOf("")}
  var retry by remember(initial){mutableIntStateOf(0)}
  LaunchedEffect(initial,api,retry){
-  if(api==null||(initial.optJSONObject("record")!=null&&retry==0))return@LaunchedEffect
+  if(api==null||(initial.optJSONObject("record")!=null&&initial.optJSONArray("samples")!=null&&retry==0))return@LaunchedEffect
   val id=chargeRecordId(data)
   if(id==null){error="记录缺少编号，无法读取完整充电详情";return@LaunchedEffect}
   loading=true;error=""
@@ -29,7 +29,7 @@ import kotlinx.coroutines.CancellationException
    data=chargeDetailData(result)
   }catch(e:CancellationException){throw e}catch(_:Exception){error="完整充电详情读取失败，可重试"}finally{loading=false}
  }
- var chart by remember{mutableStateOf("power")};var expanded by remember{mutableStateOf(false)}
+ var expanded by remember{mutableStateOf(false)}
  FullscreenDataPage("充电详情",onClose){
   if(loading)FlowLoading(label="正在读取充电详情…")
   if(error.isNotBlank())Panel{Text(error,color=MaterialTheme.colorScheme.error);CinemaTextButton({retry++},enabled=!loading){Text("重新读取")}}
@@ -41,8 +41,9 @@ import kotlinx.coroutines.CancellationException
   val metrics=listOf(Triple("充入电量",numberText(data.number("chargeEnergy")),"kWh"),Triple("充电时长",data.number("durationMinutes")?.let{durationText((it*60000).toLong())}?:"—",""),Triple("峰值功率",numberText(data.number("peakPowerKw")),"kW"),Triple("平均功率",numberText(data.number("avgPowerKw")),"kW"))
   metrics.chunked(2).forEach{chunk->Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max),horizontalArrangement=Arrangement.spacedBy(8.dp)){chunk.forEach{(label,value,unit)->MetricDataCard(label,value,unit,metricIcon(label),Modifier.weight(1f).fillMaxHeight())}}}
   val samples=data.optJSONArray("samples")?:JSONArray()
-  if(samples.length()>0){CompactSegments(listOf("power" to "功率","soc" to "电量","voltage" to "电压","current" to "电流"),chart,{chart=it});val key=when(chart){"soc"->"batteryLevel";"voltage"->"electricVoltageV";"current"->"electricCurrentA";else->"currentPowerKw"};val unit=when(chart){"soc"->"%";"voltage"->"V";"current"->"A";else->"kW"};InteractiveTrend("充电过程",unit,chartSamples(samples,key,dateKey="sampleTime"))}
-  TextButton({expanded=!expanded}){Text(if(expanded)"收起详细参数"else"查看更多参数")}
+  if(samples.length()>0)ChargeProcessPanel(samples)
+  else if(!loading)Panel{Text("暂无充电过程采样数据",style=UiType.label,color=muted)}
+  CinemaOutlineButton({expanded=!expanded},Modifier.fillMaxWidth()){Text(if(expanded)"收起详细参数"else"查看更多参数")}
   if(expanded)Panel{Readable(data)}
   if(api!=null)ChargeMaintenance(api,data,onReload={
    val id=chargeRecordId(data)?:throw Exception("记录缺少编号")

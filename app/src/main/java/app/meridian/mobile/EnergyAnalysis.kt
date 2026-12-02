@@ -62,6 +62,7 @@ import kotlin.math.*
  val end=dateRange?.second?:java.time.LocalDate.now()
  val range=dateRange?:(end.minusDays(days-1L) to end)
  var explorer by remember{mutableStateOf<String?>(null)}
+ var moreContext by remember{mutableStateOf(false)}
  explorer?.let{initial->EnergyRecordExplorer(api,carId,days,initial,dateRange){explorer=null}}
  var relatedRange by remember(range){mutableStateOf<Pair<java.time.LocalDate,java.time.LocalDate>?>(range)}
  var related by remember{mutableStateOf<EnergyRelatedQuery?>(null)};var footprint by remember{mutableStateOf(false)};var inspected by remember{mutableStateOf<StatisticsTableRow?>(null)}
@@ -75,9 +76,6 @@ import kotlin.math.*
  if(busy)FlowLoading(label="正在读取关联行程…")
  if(issue.isNotBlank())Text(issue,color=MaterialTheme.colorScheme.error,fontSize=12.sp)
  CompositionLocalProvider(LocalEnergyMetricInspect provides {row:StatisticsTableRow->inspected=row}){
- EnergyCoreOverview(root){inspected=it}
- AssistedDrivingPage(root){inspected=it}
- EnergyCityFootprint(root.optJSONObject("cityFootprint"),{footprint=true}){city->relatedRange=range;related=EnergyRelatedQuery("城市到访行程",city=city)}
  EnergyPerformanceCard(root,range)
  val dashboard=root.optJSONObject("periodDashboard")
  val charts=dashboard?.optJSONArray("charts")?.objects().orEmpty()
@@ -94,5 +92,13 @@ import kotlin.math.*
  charts.filter{it.safeText("key")=="tripDistanceEnergy"}.forEach{EnergyBars(it,it.safeText("unit"))}
  val routes=dashboard?.optJSONArray("lists")?.objects()?.filter{it.safeText("key")=="frequentRoutes"}?.flatMap{it.optJSONArray("items")?.objects().orEmpty()}.orEmpty()
  EnergyFrequentRoutes(routes){openRoute(it)}
+ CinemaOutlineButton({moreContext=!moreContext},Modifier.fillMaxWidth()){
+  Icon(if(moreContext)Icons.Outlined.ExpandLess else Icons.Outlined.ExpandMore,null,Modifier.size(18.dp));Text(if(moreContext)"收起其他用车数据"else"其他用车数据 · 智驾与足迹")
+ }
+ if(moreContext){
+  EnergyCoreOverview(root){inspected=it}
+  AssistedDrivingPage(root){inspected=it}
+  EnergyCityFootprint(root.optJSONObject("cityFootprint"),{footprint=true}){city->relatedRange=range;related=EnergyRelatedQuery("城市到访行程",city=city)}
+ }
  }
 }

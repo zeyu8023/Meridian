@@ -1,4 +1,5 @@
 package app.meridian.mobile
+import dev.chrisbanes.haze.hazeSource
 
 import androidx.compose.animation.core.*
 import androidx.compose.foundation.*
@@ -45,15 +46,16 @@ import java.time.YearMonth
  val (progress,close)=rememberPageMotion(onDismiss);val fullMotion=LocalAppMotion.current.full
  WindowSafeDialog(close,DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)) {
   val view=LocalView.current;val dark=LocalPalette.current.dark
+  val panelHaze=remember{dev.chrisbanes.haze.HazeState()}
   SideEffect{val window=view.dialogWindow();if(window!=null){prepareFullscreenWindow(window,view,dark)}}
 
-  CompositionLocalProvider(LocalControlBackdrop provides null,LocalControlSettings provides true) {
+  CompositionLocalProvider(LocalControlBackdrop provides panelHaze,LocalControlSettings provides true) {
    Box(Modifier.fillMaxSize().background(Color.Black.copy(alpha=.32f*progress.value)).clickable(indication=null,interactionSource=remember{androidx.compose.foundation.interaction.MutableInteractionSource()}){close()},contentAlignment=Alignment.BottomCenter) {
     BoxWithConstraints(Modifier.fillMaxSize().safeDrawingPadding().imePadding().padding(12.dp),contentAlignment=Alignment.BottomCenter) {
     Column(Modifier.widthIn(max=600.dp).fillMaxWidth().heightIn(max=maxHeight*.94f).graphicsLayer{alpha=progress.value;translationY=if(fullMotion)(1f-progress.value)*96.dp.toPx()else 0f;scaleX=if(fullMotion).98f+.02f*progress.value else 1f;scaleY=scaleX}.clip(RoundedCornerShape(28.dp)).background(glassWhite).border(.7.dp,glassEdge,RoundedCornerShape(28.dp)).clickable(indication=null,interactionSource=remember{androidx.compose.foundation.interaction.MutableInteractionSource()}){}.padding(20.dp),verticalArrangement=Arrangement.spacedBy(16.dp)) {
      Box(Modifier.align(Alignment.CenterHorizontally).width(32.dp).height(4.dp).background(muted.copy(alpha=.25f),CircleShape))
      if(title!=null)ProvideTextStyle(MaterialTheme.typography.titleMedium.copy(fontWeight=FontWeight.SemiBold,color=ink)){title()}
-     if(body!=null)Box(Modifier.weight(1f,fill=false).verticalScroll(rememberScrollState())){body()}
+     if(body!=null)Box(Modifier.weight(1f,fill=false).hazeSource(panelHaze).verticalScroll(rememberScrollState())){body()}
      CompositionLocalProvider(LocalFooterAction provides true) {
       Column(Modifier.fillMaxWidth(),verticalArrangement=Arrangement.spacedBy(8.dp)){
        CompositionLocalProvider(LocalFooterPrimary provides true){confirm()}

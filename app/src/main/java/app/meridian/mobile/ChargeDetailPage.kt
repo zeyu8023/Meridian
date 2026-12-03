@@ -12,8 +12,9 @@ import androidx.compose.ui.graphics.*
 import androidx.compose.ui.unit.*
 import org.json.*
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.withContext
 
-@Composable fun ChargeDetailPage(initial:JSONObject,api:Api?=null,onChanged:()->Unit={},onClose:()->Unit){
+@Composable fun ChargeDetailPage(initial:JSONObject,api:Api?=null,onChanged:()->Unit={},carId:Any?=null,onClose:()->Unit){
  var data by remember(initial){mutableStateOf(chargeDetailData(initial))}
  var loading by remember(initial){mutableStateOf(false)}
  var error by remember(initial){mutableStateOf("")}
@@ -40,6 +41,17 @@ import kotlinx.coroutines.CancellationException
   }
   val metrics=listOf(Triple("充入电量",numberText(data.number("chargeEnergy")),"kWh"),Triple("充电时长",data.number("durationMinutes")?.let{durationText((it*60000).toLong())}?:"—",""),Triple("峰值功率",numberText(data.number("peakPowerKw")),"kW"),Triple("平均功率",numberText(data.number("avgPowerKw")),"kW"))
   metrics.chunked(2).forEach{chunk->Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max),horizontalArrangement=Arrangement.spacedBy(8.dp)){chunk.forEach{(label,value,unit)->MetricDataCard(label,value,unit,metricIcon(label),Modifier.weight(1f).fillMaxHeight())}}}
+  ServerChargeCostPanel(api,data){
+   val recordId=chargeRecordId(data)?:error("记录缺少编号")
+   data=chargeDetailData(api?.call("/car/charge/detail",JSONObject().put("recordId",recordId))?.optJSONObject("data")?:error("未返回充电详情"))
+   val costCarId=carId?:data.opt("carId")?.takeUnless{it==JSONObject.NULL}
+   if(api!=null&&costCarId!=null)withContext(kotlinx.coroutines.Dispatchers.IO){
+    val key="ledger:"+api.localScope(costCarId);val ledger=DeviceData.read(key)
+    val date=runCatching{java.time.LocalDate.parse(data.safeText("startTime",data.safeText("chargeStartTime")).take(10))}.getOrNull()
+    if(date!=null){ledger.put("entries",JSONArray(mergeChargeCosts(ledger.optJSONArray("entries")?.objects().orEmpty(),listOf(data),java.time.YearMonth.from(date),null,ledger.optJSONArray("ignoredCharges")?.let{a->(0 until a.length()).map{a.optString(it)}.toSet()}.orEmpty())));DeviceData.write(key,ledger)}
+   }
+   onChanged()
+  }
   val samples=data.optJSONArray("samples")?:JSONArray()
   if(samples.length()>0)ChargeProcessPanel(samples)
   else if(!loading)Panel{Text("暂无充电过程采样数据",style=UiType.label,color=muted)}

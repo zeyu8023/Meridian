@@ -9,8 +9,8 @@ internal data class ReportExpenseSummary(val recordedCents:Long,val estimatedCen
  val note get()=if(count==0)"本周期暂无账本记录，费用未知"else "实记 ¥ ${numberText(recordedCents/100.0,2)} · 估算 ¥ ${numberText(estimatedCents/100.0,2)}"
 }
 internal fun reportExpenses(rows:List<JSONObject>):ReportExpenseSummary {
- val estimated=rows.filter{it.safeText("source")=="charge"}.sumOf{it.optLong("cents").coerceAtLeast(0)}
- return ReportExpenseSummary(rows.filter{it.safeText("source")!="charge"}.sumOf{it.optLong("cents").coerceAtLeast(0)},estimated,rows.size)
+ val estimated=rows.filter{isEstimatedLedgerCost(it)}.sumOf{it.optLong("cents").coerceAtLeast(0)}
+ return ReportExpenseSummary(rows.filter{!isEstimatedLedgerCost(it)}.sumOf{it.optLong("cents").coerceAtLeast(0)},estimated,rows.size)
 }
 internal fun reportDistanceTolerance(count:Int)=maxOf(.02,count.coerceAtLeast(1)*.011)
 internal fun completeReportSum(values:List<Double?>):Double? = values.takeIf{it.isNotEmpty()&&it.all{v->v!=null&&v.isFinite()&&v>=0}}?.sumOf{it!!}
@@ -36,8 +36,8 @@ internal fun reportMonthDistance(range:ReportWindow,payload:JSONObject?,assisted
 }
 internal fun replaceLedgerPayment(existing:List<JSONObject>,next:JSONObject):List<JSONObject>{
  val linked=next.safeText("chargeId")
- require(linked.isBlank()||existing.none{it.safeText("id")!=next.safeText("id")&&it.safeText("source")!="charge"&&it.safeText("chargeId")==linked}){"该充电记录已有实记账单，请编辑原账单"}
- return existing.filterNot{it.safeText("id")==next.safeText("id")||(linked.isNotBlank()&&it.safeText("source")=="charge"&&it.safeText("chargeId")==linked)}+next
+ require(linked.isBlank()||existing.none{it.safeText("id")!=next.safeText("id")&&!isImportedChargeCost(it)&&it.safeText("chargeId")==linked}){"该充电记录已有实记账单，请编辑原账单"}
+ return existing.filterNot{it.safeText("id")==next.safeText("id")||(linked.isNotBlank()&&isImportedChargeCost(it)&&it.safeText("chargeId")==linked)}+next
 }
 
 internal fun reportPeriodDrivingMix(days:Map<LocalDate,ReportDrivingDay>,window:ReportWindow,periodTotal:Double?,months:Map<YearMonth,JSONObject>):ReportDrivingMix {

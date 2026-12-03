@@ -49,7 +49,7 @@ internal class AppUpdateDownloader(context:Context){
  }
  private fun clear(t:UpdateDownloadTicket?){
   if(t!=null){runCatching{manager.remove(t.id)};runCatching{file(t).delete()}}
-  prefs.edit().remove("active").apply();verified=null
+  prefs.edit().remove("active").remove("notifiedId").apply();app.getSystemService(android.app.NotificationManager::class.java).cancel(UPDATE_READY_NOTIFICATION);verified=null
  }
  suspend fun cancel()=updateDownloadMutex.withLock{withContext(Dispatchers.IO){clear(ticket())}}
  suspend fun start(release:AppRelease,asset:AppReleaseAsset)=updateDownloadMutex.withLock{withContext(Dispatchers.IO){

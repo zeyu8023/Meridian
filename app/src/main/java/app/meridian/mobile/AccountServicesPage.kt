@@ -22,7 +22,7 @@ import kotlinx.coroutines.*
 import org.json.*
 import java.time.*
 
-@Composable internal fun AccountServicesPage(api:Api,account:String,onCredentialsChanged:()->Unit,initialSection:String="",onBack:()->Unit){
+@Composable internal fun AccountServicesPage(api:Api,account:String,onCredentialsChanged:()->Unit,initialSection:String="",carId:Any?=null,onBack:()->Unit){
  var page by remember{mutableStateOf(initialSection)};var refreshRequest by remember{mutableIntStateOf(0)};var refreshing by remember{mutableStateOf(false)};var syncTime by remember{mutableLongStateOf(0L)}
  ImmersiveScrollingPage("账户与服务",onBack){
   Panel{Text(account,fontSize=25.sp,color=ink);Text("管理账户、安全授权和服务连接",fontSize=12.sp,color=muted)}
@@ -36,7 +36,7 @@ import java.time.*
   }
  }
  if(page.isNotBlank())FullscreenDataPage(when(page){"profile"->"账户信息";"xiaomi"->"小米汽车授权";"keys"->"API Key";"notifications"->"通知订阅";"backup"->"备份与恢复";else->"服务端设置"},{if(initialSection.isNotBlank())onBack()else page=""},refreshing=refreshing,onRefresh=if(page=="notifications")({refreshRequest++})else null,lastSynced=syncTime){
-  CompositionLocalProvider(LocalControlSettings provides true){when(page){"profile"->AccountForm(api,account,onCredentialsChanged);"xiaomi"->XiaomiAuthorization(api);"keys"->ApiKeysContent(api);"notifications"->NotificationSettings(api,refreshRequest){loading,time->refreshing=loading;syncTime=time};"backup"->BackupPage(api,onCredentialsChanged);else->ServerSettingsContent(api)}}
+  CompositionLocalProvider(LocalControlSettings provides true){when(page){"profile"->AccountForm(api,account,onCredentialsChanged);"xiaomi"->XiaomiAuthorization(api);"keys"->ApiKeysContent(api);"notifications"->NotificationSettings(api,refreshRequest){loading,time->refreshing=loading;syncTime=time};"backup"->BackupPage(api,onCredentialsChanged);else->{HomeChargingSettings(api,carId);ServerSettingsContent(api)}}}
  }
 }
 
@@ -61,6 +61,7 @@ import java.time.*
 
 @Composable private fun ApiKeysContent(api:Api){
  val context=LocalContext.current;val action=rememberServerAction();var keys by remember{mutableStateOf<JSONArray?>(null)};var reload by remember{mutableIntStateOf(0)}
+ var createScopes by remember{mutableStateOf(setOf("vehicle:read","assistant:chat"))}
  var creating by remember{mutableStateOf(false)};var name by remember{mutableStateOf("")};var expiry by remember{mutableStateOf<LocalDate?>(null)};var time by remember{mutableStateOf("23:59")};var calendar by remember{mutableStateOf(false)}
  var secret by remember{mutableStateOf("")};var pending by remember{mutableStateOf<ServerConfirmation?>(null)}
  LaunchedEffect(reload){action.run{keys=api.call("/user/api-key/list").optJSONArray("data")?:JSONArray()}}
@@ -76,21 +77,24 @@ import java.time.*
   Text(when(key.safeText("status")){"ACTIVE"->"使用中";"EXPIRED"->"已过期";"REVOKED"->"已禁用";else->key.safeText("status")},fontSize=12.sp,color=muted)
   Text("到期 · "+key.safeText("expiresAt").ifBlank{"长期有效"},fontSize=11.sp,color=muted)
   Text("最后使用 · "+key.safeText("lastUsedAt").ifBlank{"尚未使用"},fontSize=11.sp,color=muted)
+  BackendKeyPermissions(api,key){reload++}
   Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
    CinemaOutlineButton({pending=ServerConfirmation("禁用密钥","禁用“${key.safeText("name")}”后，使用该密钥的连接将立即失效，无法恢复。"){api.call("/user/api-key/revoke",JSONObject().put("id",key.get("id")));reload++}},Modifier.weight(1f),enabled=!action.busy&&key.safeText("status")=="ACTIVE"){Text("禁用")}
    CinemaOutlineButton({pending=ServerConfirmation("删除密钥","将永久删除“${key.safeText("name")}”。有效密钥会立即失效。"){api.call("/user/api-key/delete",JSONObject().put("id",key.get("id")));reload++}},Modifier.weight(1f),enabled=!action.busy){Text("删除",color=MaterialTheme.colorScheme.error)}
   }
  }}
  if(creating)FlowDetailPanel({if(!action.busy)creating=false},title={Text("创建 API Key")},body={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
+  backendKeyScopes.forEach{(id,label)->CinemaChoice(id in createScopes,{createScopes=if(id in createScopes)createScopes-id else createScopes+id},{Text(label)},Modifier.fillMaxWidth())}
   OutlinedTextField(name,{name=it.take(64)},label={Text("用途名称")},placeholder={Text("例如：家庭车辆面板")},singleLine=true)
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("设置到期时间",Modifier.weight(1f),fontSize=13.sp);Switch(expiry!=null,{expiry=if(it)LocalDate.now().plusDays(30)else null})}
   expiry?.let{CinemaOutlineButton({calendar=true},Modifier.fillMaxWidth()){Text("到期日期 · $it")};OutlinedTextField(time,{time=it},label={Text("到期时间 · HH:mm")},singleLine=true)}
   ServerNotice(action)
  }},confirm={CinemaButton({action.run{
-  require(name.isNotBlank()){"请填写用途名称"};val body=apiKeyCreateBody(name.trim(),"vehicle:read assistant:chat")
+  require(name.isNotBlank()){"请填写用途名称"};val body=apiKeyCreateBody(name.trim(),createScopes.sorted().joinToString(" "))
   expiry?.let{val at=it.atTime(LocalTime.parse(time));require(at.isAfter(LocalDateTime.now())){"到期时间需晚于当前时间"};body.put("expiresAt",at.format(java.time.format.DateTimeFormatter.ofPattern("yyyy-MM-dd'T'HH:mm:ss")))}
   secret=api.call("/user/api-key/create",body).optJSONObject("data")?.safeText("apiKey").orEmpty();require(secret.isNotBlank()){"服务未返回完整密钥，请关闭后刷新列表，避免重复创建"};creating=false;keys=api.call("/user/api-key/list").optJSONArray("data")?:JSONArray()
  }},enabled=!action.busy&&name.isNotBlank()){Text("创建密钥")}})
+ AgentIntegrationGuide()
  if(calendar)FlowDatePicker(expiry?:LocalDate.now().plusDays(30),{calendar=false},latest=LocalDate.now().plusYears(20),earliest=LocalDate.now()){expiry=it;calendar=false}
  if(secret.isNotBlank())FlowDetailPanel({secret=""},title={Text("请保存访问密钥")},body={Column(verticalArrangement=Arrangement.spacedBy(12.dp)){
   Text("关闭后无法再次查看完整密钥。仅向信任的应用提供。",fontSize=13.sp,lineHeight=21.sp,color=muted)

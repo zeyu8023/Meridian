@@ -32,7 +32,7 @@ import java.security.MessageDigest
  if(loadingDetail)FlowLoading(Modifier.fillMaxWidth())
  if(detailIssue.isNotBlank())Text(detailIssue,color=Color(0xFFBF6D54),fontSize=14.sp)
  if(recordDetail!=null&&!recordDetail!!.first)TripDetailPage(api,recordDetail!!.second){recordDetail=null}
- if(recordDetail!=null&&recordDetail!!.first)ChargeDetailPage(recordDetail!!.second,api){recordDetail=null}
+ if(recordDetail!=null&&recordDetail!!.first)ChargeDetailPage(recordDetail!!.second,api,carId=car.opt("id")){recordDetail=null}
  fun openRecord(record:JSONObject?,charge:Boolean){
    if(record==null)return
    scope.launch{loadingDetail=true;detailIssue="";try{val id=record.opt(if(charge)"recordId"else"tripId")?:record.opt("id")?:throw Exception("记录缺少编号，请到行程页查看");val result=api.call(if(charge)"/car/charge/detail"else"/car/trip/getDetail",JSONObject().put(if(charge)"recordId"else"tripId",id)).optJSONObject("data")?:throw Exception("暂无详情数据");recordDetail=charge to result}catch(e:Exception){if(e is CancellationException)throw e;detailIssue=e.message?:"详情读取失败"}finally{loadingDetail=false}}

@@ -87,5 +87,5 @@ import java.time.LocalDate
   if(loaded&&more&&!busy&&error.isBlank())CinemaTonalButton({scope.launch{load()}},Modifier.fillMaxWidth()){Text("加载更多行程")}
  }
  selected?.let{TripDetailPage(api,it){selected=null}}
- chargeDetail?.let{ChargeDetailPage(it,api){chargeDetail=null}}
+ chargeDetail?.let{ChargeDetailPage(it,api,carId=carId){chargeDetail=null}}
 }

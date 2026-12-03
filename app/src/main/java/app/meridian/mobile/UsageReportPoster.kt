@@ -28,8 +28,9 @@ internal fun statisticsShareMetrics(root:JSONObject,days:Int,mode:String):List<H
 @Composable internal fun StatisticsShare(root:JSONObject,trend:JSONObject?,days:Int,mode:String,request:Int=0,onConsumed:()->Unit={},reportTitle:String=if(mode=="ad")"智驾数据"else if(mode=="energy")"能耗分析"else"用车统计",periodLabel:String=if(mode=="ad")"服务端智驾汇总 · 非周期增量"else java.time.LocalDate.now().minusDays(days.toLong()-1).toString()+" — "+java.time.LocalDate.now(),extraCharts:List<ReportChart> = emptyList()){
  val colors=posterTheme(LocalPalette.current)
  val context=LocalContext.current;val action=rememberServerAction();var open by remember{mutableStateOf(false)};var image by remember{mutableStateOf<Bitmap?>(null)};var error by remember{mutableStateOf("")};var fullReport by remember{mutableStateOf(false)};var generating by remember{mutableStateOf(false)};var readyKey by remember{mutableStateOf("")};var coverStyle by remember{mutableStateOf("classic")};var nickname by remember{mutableStateOf("")}
+ var imageSections by remember{mutableStateOf(emptyList<ReportPreviewSection>())}
  var expanded by remember{mutableStateOf(false)}
- if(expanded)image?.let{ReportImagePreview(it){expanded=false}}
+ if(expanded)image?.let{ReportImagePreview(it,imageSections){expanded=false}}
  var pendingSave by remember{mutableStateOf<Bitmap?>(null)}
  val savePicker=rememberLauncherForActivityResult(ActivityResultContracts.CreateDocument("image/png")){uri->
   val bitmap=pendingSave
@@ -52,7 +53,7 @@ internal fun statisticsShareMetrics(root:JSONObject,days:Int,mode:String):List<H
  Text("仅分享统计指标与趋势，不含账号、车辆标识、地址和轨迹。累计指标会单独标注。",fontSize=12.sp,lineHeight=19.sp,color=muted)
  LaunchedEffect(exportKey){generating=true;error="";try{delay(220);val headers=if(root.optBoolean("_meridianVehicleReport"))reportKeyMetrics(metrics)else emptyList()
 val coreLabels=setOf("里程","统计期里程","本期里程","周期里程","行驶耗电","总耗电","总耗电量","平均能耗","平均电耗","已记支出","每公里已记费用","智驾里程")
-val selection=shareReportContent(if(headers.isEmpty())metrics else metrics.filter{it.label !in coreLabels},charts,fullReport);image=withContext(Dispatchers.Default){usagePoster(reportTitle,periodLabel,selection.metrics.map{if(it.trend.startsWith("近 "))it.copy(trend=periodLabel)else it},visualCharts=selection.charts,colors=colors,coverStyle=coverStyle,nickname=nickname,headerMetrics=headers,reportNote=listOf(root.safeText("_meridianExpenseNote"),root.safeText("_meridianCoverageNote")).filter{it.isNotBlank()}.joinToString("\n"))};readyKey=exportKey}catch(e:Exception){if(e is CancellationException)throw e;error="图片生成失败，请重试"}finally{generating=false}}
+val selection=shareReportContent(if(headers.isEmpty())metrics else metrics.filter{it.label !in coreLabels},charts,fullReport);val sections=mutableListOf<ReportPreviewSection>();image=withContext(Dispatchers.Default){usagePoster(reportTitle,periodLabel,selection.metrics.map{if(it.trend.startsWith("近 "))it.copy(trend=periodLabel)else it},visualCharts=selection.charts,colors=colors,coverStyle=coverStyle,nickname=nickname,headerMetrics=headers,reportNote=listOf(root.safeText("_meridianExpenseNote"),root.safeText("_meridianCoverageNote")).filter{it.isNotBlank()}.joinToString("\n"),onSection={name,y->sections.add(ReportPreviewSection(name,y))})};imageSections=sections;readyKey=exportKey}catch(e:Exception){if(e is CancellationException)throw e;error="图片生成失败，请重试"}finally{generating=false}}
  Box(Modifier.fillMaxWidth().height(24.dp)){if(generating)FlowLoading(label="正在排版统计图片…")}
  if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
  image?.let{full->

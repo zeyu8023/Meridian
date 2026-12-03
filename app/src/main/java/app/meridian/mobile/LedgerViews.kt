@@ -39,13 +39,13 @@ internal fun ledgerSubtitle(entry:JSONObject):String{
  "accessories"->listOfNotNull(detail.optString("quantity").takeIf{it.isNotBlank()}?.let{"数量 $it"},detail.optString("itemUnitPrice").takeIf{it.isNotBlank()}?.let{"单价 ¥$it"})
  "insurance"->listOfNotNull(detail.optString("coverageEnd").takeIf{it.isNotBlank()}?.let{"保障至 $it"})
  else->emptyList()}
- return parts.joinToString(" · ").ifBlank{privateProse(ledgerNote(entry))}.ifBlank{if(entry.optString("source")=="charge")"充电记录 · 费用估算"else"手动记账"}
+ return parts.joinToString(" · ").ifBlank{privateProse(ledgerNote(entry))}.ifBlank{if(isEstimatedLedgerCost(entry))"充电记录 · 费用估算"else"手动记账"}
 }
 @Composable internal fun LedgerBillRow(entry:JSONObject,onOpen:()->Unit){val color=ledgerColor(costCategory(entry));val shape=RoundedCornerShape(18.dp)
  Row(Modifier.fillMaxWidth().cardClick(onClick=onOpen).themeCardShadow(shape).background(glassWhite,shape).themeCardEdge(shape,.65f).padding(14.dp),verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
   Box(Modifier.size(46.dp).background(color.copy(alpha=.11f),RoundedCornerShape(13.dp)),contentAlignment=Alignment.Center){Icon(costIcon(costCategory(entry)),null,Modifier.size(23.dp),tint=color)}
   Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(5.dp)){Text(privateProse(ledgerTitle(entry)),fontSize=16.sp,fontWeight=FontWeight.Medium,color=ink,maxLines=1,overflow=TextOverflow.Ellipsis);Text(ledgerSubtitle(entry),fontSize=12.sp,lineHeight=18.sp,color=muted,maxLines=2,overflow=TextOverflow.Ellipsis)}
-  Column(horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(3.dp)){Text("¥"+numberText(entry.optLong("cents")/100.0,2),fontSize=21.sp,fontWeight=FontWeight.SemiBold,color=ink);if(entry.optString("source")=="charge")Text("估算",fontSize=11.sp,color=color)}
+  Column(horizontalAlignment=Alignment.End,verticalArrangement=Arrangement.spacedBy(3.dp)){Text("¥"+numberText(entry.optLong("cents")/100.0,2),fontSize=21.sp,fontWeight=FontWeight.SemiBold,color=ink);if(isEstimatedLedgerCost(entry))Text("估算",fontSize=11.sp,color=color)}
  }
 }
 @Composable internal fun LedgerSummary(rows:List<JSONObject>,label:String,mileage:Double?=null){
@@ -105,10 +105,10 @@ internal fun ledgerSubtitle(entry:JSONObject):String{
   when(id){
    "charge"->LedgerPaper{
     Text("充电补能",fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=ink);entry.number("energyKwh")?.let{Text(numberText(it,3)+" kWh",fontSize=30.sp,fontWeight=FontWeight.SemiBold,color=color)}?:Text("未记录充电量",fontSize=14.sp,color=muted)
-    if(entry.optString("source")=="charge"){val start=entry.number("startBattery");val end=entry.number("endBattery");if(start!=null&&end!=null){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(numberText(start,0)+"%",color=muted);Text(numberText(end,0)+"%",color=color)};Canvas(Modifier.fillMaxWidth().height(8.dp)){drawRoundRect(color.copy(alpha=.12f),cornerRadius=androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()));drawRoundRect(color, size=androidx.compose.ui.geometry.Size(size.width*(end/100).coerceIn(0.0,1.0).toFloat(),size.height),cornerRadius=androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()))}}}
-    entry.optString("unitPrice").takeIf{it.isNotBlank()}?.let{LedgerDetailLine("本笔电价","¥$it / kWh")};if(entry.optString("source")=="charge")entry.number("durationMinutes")?.let{LedgerDetailLine("充电时长",numberText(it)+" 分钟")}
+    if(isEstimatedLedgerCost(entry)){val start=entry.number("startBattery");val end=entry.number("endBattery");if(start!=null&&end!=null){Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.SpaceBetween){Text(numberText(start,0)+"%",color=muted);Text(numberText(end,0)+"%",color=color)};Canvas(Modifier.fillMaxWidth().height(8.dp)){drawRoundRect(color.copy(alpha=.12f),cornerRadius=androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()));drawRoundRect(color, size=androidx.compose.ui.geometry.Size(size.width*(end/100).coerceIn(0.0,1.0).toFloat(),size.height),cornerRadius=androidx.compose.ui.geometry.CornerRadius(5.dp.toPx()))}}}
+    entry.optString("unitPrice").takeIf{it.isNotBlank()}?.let{LedgerDetailLine("本笔电价","¥$it / kWh")};if(isEstimatedLedgerCost(entry))entry.number("durationMinutes")?.let{LedgerDetailLine("充电时长",numberText(it)+" 分钟")}
     fields.optString("place").takeIf{it.isNotBlank()}?.let{LedgerDetailLine("充电场所",privateAddress(it))}
-    Text(when{entry.optString("source")=="charge"->"电量来自充电记录，费用按设置单价估算";entry.optString("chargeBasis")=="cost"->"电量由费用÷电价推算，含服务费时可能存在差异";else->"费用按填写电量×电价计算"},fontSize=12.sp,lineHeight=19.sp,color=muted)
+    Text(when{isEstimatedLedgerCost(entry)->"电量来自充电记录，费用按设置单价估算";entry.optString("chargeBasis")=="cost"->"电量由费用÷电价推算，含服务费时可能存在差异";else->"费用按填写电量×电价计算"},fontSize=12.sp,lineHeight=19.sp,color=muted)
    }
    "toll"->LedgerPaper{
     Text("通行票据",fontSize=16.sp,fontWeight=FontWeight.SemiBold,color=color)
@@ -131,7 +131,7 @@ internal fun ledgerSubtitle(entry:JSONObject):String{
    quote.optString("roads").takeIf{it.isNotBlank()}?.let{Text(privateProse(it),fontSize=13.sp,color=muted)}
    Text("当前规划路线，仅供费用参考；以实际支付为准。",fontSize=12.sp,color=muted)
   }}
-  LedgerPaper{LedgerDetailLine("记账日期",entry.optString("date"));LedgerDetailLine("费用分类",ledgerCategoryName(id));LedgerDetailLine("来源",if(entry.optString("source")=="charge")"充电记录 · 自动估算"else tollEntrySource(entry));ledgerNote(entry).takeIf{it.isNotBlank()}?.let{Text("备注",fontSize=13.sp,color=muted);Text(privateProse(it),fontSize=15.sp,lineHeight=23.sp,color=ink)}}
+  LedgerPaper{LedgerDetailLine("记账日期",entry.optString("date"));LedgerDetailLine("费用分类",ledgerCategoryName(id));LedgerDetailLine("来源",if(isEstimatedLedgerCost(entry))"充电记录 · 自动估算"else tollEntrySource(entry));ledgerNote(entry).takeIf{it.isNotBlank()}?.let{Text("备注",fontSize=13.sp,color=muted);Text(privateProse(it),fontSize=15.sp,lineHeight=23.sp,color=ink)}}
   CinemaTonalButton(onEdit,Modifier.fillMaxWidth()){Icon(Icons.Outlined.Edit,null,Modifier.size(18.dp));Spacer(Modifier.width(8.dp));Text("编辑账单")}
  }
 }

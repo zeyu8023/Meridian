@@ -12,7 +12,7 @@ internal fun recordSummaryMetrics(data:JSONObject,charge:Boolean):List<HomeMetri
   HomeMetricValue("充电次数",homeValue(summary.opt("totalSessions")),"次"),
   HomeMetricValue("充入电量",homeValue(summary.opt("totalEnergy")),"kWh"),
   HomeMetricValue("补能时长",summary.number("totalDurationMinutes")?.let{durationText((it*60000).toLong())}?:"—",""),
-  HomeMetricValue("补充续航",homeValue(summary.opt("totalRange")),"km")
+  if(summary.has("totalCost"))HomeMetricValue("已记录充电费用",homeValue(summary.opt("totalCost")),"元")else HomeMetricValue("补充续航",homeValue(summary.opt("totalRange")),"km")
  )else listOf(
   HomeMetricValue("行程次数",homeValue(summary.opt("totalTrips")),"次",trend("totalTripsMonthComparePercent")),
   HomeMetricValue("行驶里程",homeValue(summary.number("totalMileage")?.div(1000)),"km",trend("totalMileageMonthComparePercent")),

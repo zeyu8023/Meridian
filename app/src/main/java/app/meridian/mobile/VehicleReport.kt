@@ -196,7 +196,9 @@ internal fun VehicleReport(
   }
  }
  ReportDrivingPanel(mix,state.loading)
- ReportCalendar(kind,window,calendarValues,onDay)
+ ReportCalendar(kind,window,calendarValues,onDay,
+  costs=expenses(window).groupBy{java.time.LocalDate.parse(it.safeText("date"))}.mapValues{(_,rows)->reportExpenses(rows).totalCents/100.0},
+  assisted=active?.days.orEmpty().mapNotNull{(date,row)->(row.assisted?:0.0.takeIf{row.total==0.0})?.let{date to it}}.toMap())
  if(onDay!=null||onMonth!=null)ReportTrendPanel(kind,window,comparison,active,state.previous,onDay,onMonth,::amount)
  if(spend!=null){
   Panel {

@@ -1,5 +1,8 @@
 package app.meridian.mobile
 
+import android.Manifest
+import android.os.Build
+import android.content.pm.PackageManager
 import android.content.Intent
 import android.net.Uri
 import android.provider.Settings
@@ -60,6 +63,19 @@ import kotlinx.coroutines.flow.first
    permission.launch(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,Uri.parse("package:"+context.packageName)))
   }catch(_:Exception){operation=false;issue="无法打开安装权限设置，请在系统设置中允许 Meridian 安装应用。"}
  }
+ fun beginDownload(){
+  if(release==null||asset==null){return}
+    operation=true;issue="";autoInstall=true
+    scope.launch{
+     try{downloader.start(release,asset);state=UpdateDownloadState(UpdateDownloadPhase.Downloading,release.tag,total=asset.bytes)}
+     catch(e:CancellationException){throw e}
+     catch(e:Exception){autoInstall=false;issue=e.message?:"下载无法开始，请重试"}
+     finally{operation=false}
+    }
+ }
+ val notificationPermission=rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()){
+  operation=false;beginDownload()
+ }
  LaunchedEffect(downloader,lifecycle){
   lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED){
    while(isActive){
@@ -92,13 +108,8 @@ import kotlinx.coroutines.flow.first
    if(ready)install()
    else if(asset==null)onReleasePage()
    else if(release!=null){
-    operation=true;issue="";autoInstall=true
-    scope.launch{
-     try{downloader.start(release,asset);state=UpdateDownloadState(UpdateDownloadPhase.Downloading,release.tag,total=asset.bytes)}
-     catch(e:CancellationException){throw e}
-     catch(e:Exception){autoInstall=false;issue=e.message?:"下载无法开始，请重试"}
-     finally{operation=false}
-    }
+    if(Build.VERSION.SDK_INT>=33&&context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED){operation=true;notificationPermission.launch(Manifest.permission.POST_NOTIFICATIONS)}else beginDownload()
+
    }
   },Modifier.weight(1f),enabled=enabled){
    Icon(if(ready)Icons.Outlined.InstallMobile else Icons.Outlined.Download,null,Modifier.size(18.dp))

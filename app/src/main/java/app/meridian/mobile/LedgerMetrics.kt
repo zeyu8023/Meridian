@@ -6,7 +6,7 @@ internal val costCategories=listOf("charge" to "充电费","toll" to "高速费"
 private val costAliases=mapOf("充电" to "charge","充电费" to "charge","高速费" to "toll","高速" to "toll","ETC" to "toll","维修" to "repair","维修费" to "repair","保养" to "maintenance","保养费" to "maintenance","配件" to "accessories","停车" to "parking","停车费" to "parking","保险" to "insurance","保险费" to "insurance","洗车" to "wash","洗车费" to "wash","其他" to "other")
 internal fun costCategory(entry:JSONObject):String{
  val raw=entry.optString("category");val stored=if(costCategories.any{it.first==raw})raw else costAliases[raw]?:"other"
- if(entry.optString("source")=="charge")return "charge"
+ if(isImportedChargeCost(entry))return "charge"
  if(entry.optInt("categoryVersion")>=1||stored !in listOf("charge","other"))return stored
  val note=entry.optString("note");val matches=listOf("toll" to listOf("高速","过路","通行费","ETC"),"repair" to listOf("维修","修车"),"maintenance" to listOf("保养"),"accessories" to listOf("配件","脚垫","车膜"),"parking" to listOf("停车"),"insurance" to listOf("保险"),"wash" to listOf("洗车")).filter{(_,words)->words.any{note.contains(it,ignoreCase=true)}}.map{it.first}
  return matches.singleOrNull()?:stored
@@ -21,5 +21,5 @@ internal fun validLedgerArchiveEntry(entry:JSONObject):Boolean{
  if(entry.optString("id").isBlank()||runCatching{java.time.LocalDate.parse(entry.optString("date"))}.isFailure)return false
  val cents=entry.optLong("cents",-1);if(cents>0)return true;if(cents!=0L)return false
  if(costCategory(entry)=="toll"&&entry.optJSONObject("tollEstimate")?.optLong("payableCents",-1)==0L)return true
- return entry.optString("source")=="charge"||entry.optString("id").startsWith("auto-charge:")||(costCategory(entry)=="charge"&&entry.number("energyKwh")?.let{it>0}==true&&runCatching{electricityPrice(entry.optString("unitPrice")).signum()==0}.getOrDefault(false))
+ return isImportedChargeCost(entry)||entry.optString("id").startsWith("auto-charge:")||(costCategory(entry)=="charge"&&entry.number("energyKwh")?.let{it>0}==true&&runCatching{electricityPrice(entry.optString("unitPrice")).signum()==0}.getOrDefault(false))
 }

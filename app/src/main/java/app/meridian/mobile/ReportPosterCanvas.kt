@@ -6,7 +6,7 @@ import kotlin.math.*
 
 /** Standalone report artwork: editorial header, hero, multiple data visualisations,
  * a quiet ledger and optional narrative. No screen capture or account fields. */
-internal fun usagePoster(title:String,period:String,inputMetrics:List<HomeMetricValue>,charts:List<Pair<String,List<ChartSample>>> = emptyList(),story:String="",visualCharts:List<ReportChart> = emptyList(),colors:PosterTheme=PosterTheme(),coverStyle:String="classic",nickname:String="",headerMetrics:List<HomeMetricValue> = emptyList(),reportNote:String=""):Bitmap{
+internal fun usagePoster(title:String,period:String,inputMetrics:List<HomeMetricValue>,charts:List<Pair<String,List<ChartSample>>> = emptyList(),story:String="",visualCharts:List<ReportChart> = emptyList(),colors:PosterTheme=PosterTheme(),coverStyle:String="classic",nickname:String="",headerMetrics:List<HomeMetricValue> = emptyList(),reportNote:String="",onSection:(String,Int)->Unit={_,_->}):Bitmap{
  val metrics=inputMetrics.filter(::shareMetricAvailable)
  val ink=colors.text;val secondary=colors.muted;val blue=colors.accent
  val tones=colors.chartColors
@@ -32,6 +32,7 @@ internal fun usagePoster(title:String,period:String,inputMetrics:List<HomeMetric
  fun box(y:Float,h:Float){c.drawRoundRect(60f,y,1020f,y+h,30f,30f,pen(1f,colors.card))}
  if(coverStyle=="gallery"){c.drawRoundRect(32f,24f,1048f,274f,32f,32f,pen(1f,colors.card));c.drawRoundRect(44f,105f,50f,226f,3f,3f,pen(1f,blue))}
  text(if(coverStyle=="minimal")"M E R I D I A N"else"MERIDIAN   /   DRIVE JOURNAL",60f,76f,24f,accentInk,true);text(title,60f,155f,if(coverStyle=="minimal")60f else 52f,ink,true);text(period,60f,208f,27f,secondary);text(nickname.trim().take(22).takeIf{it.isNotBlank()}?.let{privateProse(it)+" · 用车记录"}?:"每一次出发，留下清晰的用车印记",60f,252f,23f,secondary)
+ onSection("关键数据",0)
  var y=290f
  headerRows.forEachIndexed{i,row->
   val h=headerRowHeights[i].toFloat()
@@ -55,6 +56,7 @@ internal fun usagePoster(title:String,period:String,inputMetrics:List<HomeMetric
   y+=heroHeight+26
  }
  plots.forEachIndexed{index,chart->
+  onSection(chart.title,y.toInt())
   val h=chartHeight(chart).toFloat();box(y,h);text("0${index+1}",90f,y+48,23f,accentInk,true);text(chart.title.take(25),143f,y+48,29f,ink,true);if(chart.unit.isNotBlank())text(chart.unit,90f,y+84,21f,secondary)
   val values=chart.samples;val peak=(values.maxOfOrNull{it.value}?:0.0).coerceAtLeast(1.0)
   when(chart.kind){
@@ -69,6 +71,7 @@ internal fun usagePoster(title:String,period:String,inputMetrics:List<HomeMetric
   y+=h+24
  }
  if(ledger.isNotEmpty()){
+  onSection("数据档案",y.toInt())
   text("数据档案",60f,y+40,31f,ink,true);y+=70
   ledger.forEachIndexed{i,row->
    row.forEachIndexed{j,m->val x=60f+j*490;val h=rowHeights[i].toFloat()-16f
@@ -77,7 +80,7 @@ internal fun usagePoster(title:String,period:String,inputMetrics:List<HomeMetric
    };y+=rowHeights[i]
   }
  }
- storyLayout?.let{text("本月回顾",60f,y+36,29f,ink,true);block(it,90f,y+72);y+=it.height+130}
+ storyLayout?.let{onSection("回顾",y.toInt());text("本月回顾",60f,y+36,29f,ink,true);block(it,90f,y+72);y+=it.height+130}
  text("MERIDIAN · 连接每一次出发",60f,height-48f,23f,secondary);text(if(reportNote.isBlank())"数据来自车辆服务"else"车辆服务 / 本机账本",760f,height-48f,21f,secondary)
  return bitmap
 }

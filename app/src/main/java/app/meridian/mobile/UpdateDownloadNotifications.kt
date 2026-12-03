@@ -1,48 +1,66 @@
 package app.meridian.mobile
 
-import android.Manifest
 import android.app.*
 import android.content.*
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.core.app.NotificationCompat
 import kotlinx.coroutines.*
-import org.json.JSONObject
 
 internal const val UPDATE_READY_NOTIFICATION=7601
-class UpdateDownloadReceiver:BroadcastReceiver(){
- override fun onReceive(context:Context,intent:Intent){
-  if(intent.action!=DownloadManager.ACTION_DOWNLOAD_COMPLETE)return
-  val id=intent.getLongExtra(DownloadManager.EXTRA_DOWNLOAD_ID,-1)
-  if(id<0)return
-  val app=context.applicationContext
-  val pending=goAsync()
-  CoroutineScope(SupervisorJob()+Dispatchers.IO).launch{
-   try{withTimeout(8000){
-    val prefs=app.getSharedPreferences("meridian-app-download",Context.MODE_PRIVATE)
-    val active=runCatching{JSONObject(prefs.getString("active",null)?:"{}")}.getOrNull()
-    if(active?.optLong("id",-1)!=id||prefs.getLong("notifiedId",-1)==id)return@withTimeout
-    if(Build.VERSION.SDK_INT>=33&&app.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS)!=PackageManager.PERMISSION_GRANTED)return@withTimeout
-    val downloader=AppUpdateDownloader(app)
-    val state=downloader.poll{}
-    if(state.phase!=UpdateDownloadPhase.Ready)return@withTimeout
-    val manager=app.getSystemService(NotificationManager::class.java)
-    manager.createNotificationChannel(NotificationChannel("app-updates","应用更新",NotificationManager.IMPORTANCE_DEFAULT))
-    val launch=Intent(app,MainActivity::class.java).putExtra("meridianDestination","updates").addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-    val tap=PendingIntent.getActivity(app,7601,launch,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
-    manager.notify(UPDATE_READY_NOTIFICATION,NotificationCompat.Builder(app,"app-updates").setSmallIcon(R.drawable.ic_update_notification).setContentTitle("Meridian 更新已就绪").setContentText(state.tag+" 已下载并校验，点此返回 App 安装").setContentIntent(tap).setAutoCancel(true).build())
-    prefs.edit().putLong("notifiedId",id).apply()
-   }}catch(_:Exception){}finally{pending.finish()}
-  }
+private const val UPDATE_PROGRESS_NOTIFICATION=7701
+class UpdateDownloadService:Service(){
+ private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
+ private var task:Job?=null
+ private var activeId=0L
+ private fun notification(state:UpdateDownloadState):Notification{
+  val launch=Intent(this,MainActivity::class.java).putExtra("meridianDestination","updates").addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
+  val tap=PendingIntent.getActivity(this,7601,launch,PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+  val ready=state.phase==UpdateDownloadPhase.Ready
+  val failed=state.phase==UpdateDownloadPhase.Failed
+  val builder=NotificationCompat.Builder(this,"app-updates").setSmallIcon(R.drawable.ic_update_notification).setContentIntent(tap).setOnlyAlertOnce(true)
+   .setContentTitle(if(ready)"Meridian 更新已就绪" else if(failed)"Meridian 下载已中断" else "Meridian 正在下载更新")
+   .setContentText(if(ready)"安装包已校验，点此返回 App 安装" else if(failed)state.message else if(state.phase==UpdateDownloadPhase.Verifying)"正在核对安装包摘要与签名" else "${if(state.total>0)state.done*100/state.total else 0}% · ${state.tag}")
+   .setOngoing(!ready&&!failed).setAutoCancel(ready||failed)
+  if(!ready&&!failed)builder.setProgress(100,if(state.total>0)(state.done*100/state.total).toInt()else 0,state.phase==UpdateDownloadPhase.Verifying)
+  return builder.build()
  }
+ override fun onBind(intent:Intent?)=null
+ override fun onStartCommand(intent:Intent?,flags:Int,startId:Int):Int{
+  val id=intent?.getLongExtra("id",0)?:0
+  if(id==0L){stopSelf(startId);return START_NOT_STICKY}
+  val manager=getSystemService(NotificationManager::class.java)
+  manager.createNotificationChannel(NotificationChannel("app-updates","应用更新",NotificationManager.IMPORTANCE_LOW))
+  startForeground(UPDATE_PROGRESS_NOTIFICATION,notification(ownedUpdateState))
+  if(id==activeId&&task?.isActive==true)return START_NOT_STICKY
+  task?.cancel();activeId=id
+  task=scope.launch{
+   var last=0L
+   try{
+    AppUpdateDownloader(this@UpdateDownloadService).transfer(id){state->
+     val now=System.currentTimeMillis()
+     if(activeId==id&&(now-last>700||state.phase==UpdateDownloadPhase.Verifying)){manager.notify(UPDATE_PROGRESS_NOTIFICATION,notification(state));last=now}
+    }
+   }finally{
+    if(activeId==id){
+     stopForeground(STOP_FOREGROUND_REMOVE)
+     if(ownedUpdateState.phase in listOf(UpdateDownloadPhase.Ready,UpdateDownloadPhase.Failed))runCatching{manager.notify(UPDATE_READY_NOTIFICATION,notification(ownedUpdateState))}
+     stopSelf(startId)
+    }
+   }
+  }
+  return START_NOT_STICKY
+ }
+ override fun onTimeout(startId:Int,fgsType:Int){task?.cancel();stopForeground(STOP_FOREGROUND_REMOVE);stopSelf(startId)}
+ override fun onDestroy(){scope.cancel();super.onDestroy()}
 }
 internal suspend fun updateDownloadBadge(context:Context):String=withContext(Dispatchers.IO){
- val raw=context.getSharedPreferences("meridian-app-download",Context.MODE_PRIVATE).getString("active",null)?:return@withContext ""
- val ticket=runCatching{JSONObject(raw)}.getOrNull()?:return@withContext ""
- if((appVersion(ticket.safeText("tag"))?:return@withContext "")<=(appVersion(BuildConfig.VERSION_NAME)?:return@withContext ""))return@withContext ""
- if(ticket.safeText("failure").isNotBlank())return@withContext " · 下载失败"
- val manager=context.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager?:return@withContext ""
- runCatching{manager.query(DownloadManager.Query().setFilterById(ticket.optLong("id",-1))).use{cursor->
-  if(cursor==null||!cursor.moveToFirst())""else when(cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))){DownloadManager.STATUS_SUCCESSFUL->" · 已下载";DownloadManager.STATUS_FAILED->" · 下载失败";else->" · 下载中"}
- }}.getOrDefault("")
+ val prefs=context.getSharedPreferences("meridian-app-download",Context.MODE_PRIVATE)
+ val t=runCatching{org.json.JSONObject(prefs.getString("active",null)?:"{}")}.getOrNull()?:return@withContext ""
+ val version=appVersion(t.optString("tag"))?:return@withContext ""
+ if(version<=(appVersion(BuildConfig.VERSION_NAME)?:return@withContext ""))return@withContext ""
+ when{
+  t.optString("failure").isNotBlank()->" · 下载失败"
+  ownedUpdateId==t.optLong("id",-1)->" · 下载中"
+  prefs.getBoolean("owned",false)&&prefs.getLong("complete",0)==t.optLong("id",-1)->" · 已下载"
+  else->" · 下载中断"
+ }
 }

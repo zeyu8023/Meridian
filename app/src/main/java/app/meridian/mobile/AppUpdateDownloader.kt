@@ -20,11 +20,13 @@ internal enum class UpdateDownloadPhase { Idle,Downloading,Waiting,Verifying,Rea
 internal data class UpdateDownloadState(val phase:UpdateDownloadPhase=UpdateDownloadPhase.Idle,val tag:String="",val done:Long=0,val total:Long=0,val message:String="")
 private data class UpdateDownloadTicket(val id:Long,val filename:String,val tag:String,val asset:AppReleaseAsset,val failure:String="")
 private val updateDownloadMutex=Mutex()
+@Volatile internal var ownedUpdateState=UpdateDownloadState()
+@Volatile internal var ownedUpdateId:Long=0
 
 internal class AppUpdateDownloader(context:Context){
  private val app=context.applicationContext
  private val prefs=app.getSharedPreferences("meridian-app-download",Context.MODE_PRIVATE)
- private val manager get()=app.getSystemService(Context.DOWNLOAD_SERVICE) as? DownloadManager?:error("系统下载服务不可用，请启用下载管理器后重试")
+
  @Volatile private var verified:String?=null
  private fun ticket():UpdateDownloadTicket?{
   val raw=prefs.getString("active",null)?:return null
@@ -48,7 +50,9 @@ internal class AppUpdateDownloader(context:Context){
   return target
  }
  private fun clear(t:UpdateDownloadTicket?){
-  if(t!=null){runCatching{manager.remove(t.id)};runCatching{file(t).delete()}}
+  app.stopService(android.content.Intent(app,UpdateDownloadService::class.java))
+  if(t!=null){if(!prefs.getBoolean("owned",false))runCatching{(app.getSystemService(Context.DOWNLOAD_SERVICE) as DownloadManager).remove(t.id)};runCatching{file(t).delete()}}
+  ownedUpdateId=0;ownedUpdateState=UpdateDownloadState()
   prefs.edit().remove("active").remove("notifiedId").apply();app.getSystemService(android.app.NotificationManager::class.java).cancel(UPDATE_READY_NOTIFICATION);verified=null
  }
  suspend fun cancel()=updateDownloadMutex.withLock{withContext(Dispatchers.IO){clear(ticket())}}
@@ -63,50 +67,48 @@ internal class AppUpdateDownloader(context:Context){
   val filename="update-${UUID.randomUUID()}.apk"
   val pending=UpdateDownloadTicket(0,filename,release.tag,asset)
   file(pending)
-  val request=DownloadManager.Request(Uri.parse(asset.url))
-   .setTitle("Meridian ${release.tag}").setDescription("正在下载应用更新，完成后请返回 Meridian 安装")
-   .setMimeType("application/vnd.android.package-archive")
-   .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE)
-   .setAllowedOverMetered(true).setAllowedOverRoaming(false)
-   .setDestinationInExternalFilesDir(app,Environment.DIRECTORY_DOWNLOADS,"updates/$filename")
-  val id=manager.enqueue(request)
-  try{save(pending.copy(id=id))}catch(e:Exception){manager.remove(id);throw e}
+  val id=System.currentTimeMillis()
+  save(pending.copy(id=id))
+  prefs.edit().putBoolean("owned",true).remove("complete").apply()
+  ownedUpdateId=id;ownedUpdateState=UpdateDownloadState(UpdateDownloadPhase.Downloading,release.tag,total=asset.bytes)
+  try{androidx.core.content.ContextCompat.startForegroundService(app,android.content.Intent(app,UpdateDownloadService::class.java).putExtra("id",id))}
+  catch(e:Exception){save(pending.copy(id=id,failure="无法启动应用下载，请保持 App 在前台后重试"));ownedUpdateId=0;throw e}
  }}
+ suspend fun transfer(id:Long,onProgress:(UpdateDownloadState)->Unit){
+  val t=updateDownloadMutex.withLock{ticket()?.takeIf{it.id==id}}?:return
+  val f=file(t)
+  try{
+   withTimeout(15*60*1000L){
+    downloadUpdateFile(t.asset.url,f,t.asset.bytes){done->
+     currentCoroutineContext().ensureActive()
+     check(ownedUpdateId==id){"下载已取消"}
+     ownedUpdateState=UpdateDownloadState(UpdateDownloadPhase.Downloading,t.tag,done,t.asset.bytes)
+     onProgress(ownedUpdateState)
+    }
+    ownedUpdateState=UpdateDownloadState(UpdateDownloadPhase.Verifying,t.tag,f.length(),t.asset.bytes)
+    onProgress(ownedUpdateState)
+    verify(t,f)
+    updateDownloadMutex.withLock{if(ticket()?.id==id){prefs.edit().putLong("complete",id).commit();ownedUpdateState=ownedUpdateState.copy(phase=UpdateDownloadPhase.Ready)}}
+   }
+  }catch(e:Exception){
+   f.delete()
+   updateDownloadMutex.withLock{if(ticket()?.id==id){
+    val message=if(e is CancellationException)"下载已中断，请重新下载" else if(e is IllegalArgumentException||e is IllegalStateException)e.message?:"下载失败，请重试" else "网络连接中断或文件写入失败，请检查网络和存储后重试"
+    save(t.copy(failure=message));ownedUpdateState=UpdateDownloadState(UpdateDownloadPhase.Failed,t.tag,message=message)
+   }}
+  }finally{if(ownedUpdateId==id)ownedUpdateId=0}
+ }
  suspend fun poll(onVerifying:suspend(UpdateDownloadState)->Unit):UpdateDownloadState=updateDownloadMutex.withLock{withContext(Dispatchers.IO){
   val t=ticket()?:return@withContext UpdateDownloadState()
-  val current=appVersion(BuildConfig.VERSION_NAME)
-  if(current!=null&&appVersion(t.tag)!!<=current){clear(t);return@withContext UpdateDownloadState()}
+  if(appVersion(t.tag)!!<=(appVersion(BuildConfig.VERSION_NAME)?:return@withContext UpdateDownloadState())){clear(t);return@withContext UpdateDownloadState()}
   if(t.failure.isNotBlank())return@withContext UpdateDownloadState(UpdateDownloadPhase.Failed,t.tag,message=t.failure)
+  if(ownedUpdateId==t.id)return@withContext ownedUpdateState
+  if(!prefs.getBoolean("owned",false)||prefs.getLong("complete",0)!=t.id)return@withContext UpdateDownloadState(UpdateDownloadPhase.Failed,t.tag,message="下载已中断，请重新下载")
   try{
-   val state=manager.query(DownloadManager.Query().setFilterById(t.id)).use{cursor->
-    if(cursor==null||!cursor.moveToFirst())error("下载任务已被移除，请重新下载")
-    val done=cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_BYTES_DOWNLOADED_SO_FAR)).coerceAtLeast(0)
-    val total=cursor.getLong(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_TOTAL_SIZE_BYTES)).takeIf{it>0}?:t.asset.bytes
-    check(done<=MAX_UPDATE_BYTES){"下载文件超过大小限制，请重新检查更新"}
-    when(cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_STATUS))){
-     DownloadManager.STATUS_SUCCESSFUL->UpdateDownloadState(UpdateDownloadPhase.Ready,t.tag,done,total)
-     DownloadManager.STATUS_PENDING->UpdateDownloadState(UpdateDownloadPhase.Waiting,t.tag,done,total,"等待系统开始下载")
-     DownloadManager.STATUS_PAUSED->UpdateDownloadState(UpdateDownloadPhase.Waiting,t.tag,done,total,"下载暂时暂停，等待网络或系统重试")
-     DownloadManager.STATUS_FAILED->{val reason=cursor.getInt(cursor.getColumnIndexOrThrow(DownloadManager.COLUMN_REASON));error(when(reason){DownloadManager.ERROR_INSUFFICIENT_SPACE->"存储空间不足，请清理后重试";DownloadManager.ERROR_HTTP_DATA_ERROR->"下载连接中断，请重新下载";DownloadManager.ERROR_FILE_ERROR->"无法写入安装包，请检查存储空间";else->"安装包下载失败（$reason），请重新下载"})}
-     else->UpdateDownloadState(UpdateDownloadPhase.Downloading,t.tag,done,total)
-    }
-   }
-   if(state.phase!=UpdateDownloadPhase.Ready)return@withContext state
    val f=file(t);val key="${t.id}:${f.length()}:${f.lastModified()}"
-   if(verified!=key){
-    withContext(Dispatchers.Main){onVerifying(state.copy(phase=UpdateDownloadPhase.Verifying))}
-    verify(t,f)
-    if(ticket()?.id!=t.id)return@withContext UpdateDownloadState()
-    verified=key
-   }
-   state
-  }catch(e:CancellationException){throw e}
-  catch(e:Exception){
-   if(ticket()?.id!=t.id)return@withContext UpdateDownloadState()
-   val message=if(e is IllegalStateException||e is IllegalArgumentException)e.message?:"安装包读取失败，请重新下载"else"安装包读取失败，请重新下载"
-   runCatching{manager.remove(t.id)};runCatching{file(t).delete()};save(t.copy(failure=message))
-   UpdateDownloadState(UpdateDownloadPhase.Failed,t.tag,message=message)
-  }
+   if(verified!=key){onVerifying(UpdateDownloadState(UpdateDownloadPhase.Verifying,t.tag));verify(t,f);verified=key}
+   UpdateDownloadState(UpdateDownloadPhase.Ready,t.tag,f.length(),t.asset.bytes)
+  }catch(e:CancellationException){throw e}catch(e:Exception){save(t.copy(failure=e.message?:"校验失败，请重新下载"));UpdateDownloadState(UpdateDownloadPhase.Failed,t.tag,message=e.message?:"校验失败，请重新下载")}
  }}
  suspend fun installationFile():File=updateDownloadMutex.withLock{withContext(Dispatchers.IO){
   val t=ticket()?:error("安装包已被移除，请重新下载")

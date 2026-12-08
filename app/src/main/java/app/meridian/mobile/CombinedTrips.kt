@@ -9,6 +9,12 @@ import androidx.compose.ui.*
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.onGloballyPositioned
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.ui.draw.clip
 import kotlinx.coroutines.*
 import org.json.*
 import java.time.*
@@ -171,16 +177,8 @@ internal fun combinedTripSummary(rows:List<JSONObject>):JSONObject{
   Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("完整行程 · ${groups.size}",style=UiType.label,modifier=Modifier.weight(1f));CinemaTonalButton({chosen=emptySet();editor=emptyList();scope.launch{loadManualHistory()}},enabled=!busy){Icon(Icons.Outlined.Add,null,Modifier.size(18.dp));Text("手动调整")}}
   Text("仅对同一服务区休息自动聚合；地址无法确认时保留独立行程。",style=UiType.metadata,color=muted)
   if(groups.isEmpty()&&!busy)Panel{SectionTitle("还没有符合条件的完整行程",Icons.Outlined.Route);Text("会自动识别同一服务区的短暂停留，也可以手动组合历史记录。",style=UiType.metadata,color=muted)}
-  groups.forEach{group->val trips=group.optJSONArray("trips")?.objects().orEmpty();if(trips.size>=2)Panel{
-   SectionTitle("${trips.size} 段 · 组合行程",Icons.Outlined.Route)
-   val summary=combinedTripSummary(trips)
-   Text(prettyTime(summary.safeText("tripStartTime")),style=UiType.metadata,color=muted)
-   Text(privateAddress(summary.safeText("startLocation",summary.safeText("startAddress","出发地")))+" → "+privateAddress(summary.safeText("endLocation",summary.safeText("endAddress","目的地"))),style=UiType.label)
-   Text(numberText(tripDistance(summary))+" km · 驾驶 "+tripDurationText(summary)+" · 停留 "+numberText(summary.number("stopMinutes"))+" 分钟",style=UiType.metadata,color=muted)
-   HorizontalDivider(color=glassEdge)
-   Text("总耗电 "+numberText(summary.number("totalPowerConsumption"))+" kWh · 平均 "+numberText(summary.number("tripEnergyConsumption"))+" kWh/100km",style=UiType.metadata,color=accent)
-   Text("总时间 "+durationText(((summary.number("elapsedMinutes")?:0.0)*60000).toLong())+" · 含休息",style=UiType.metadata,color=muted)
-   CinemaTextButton({detail=group}){Text("查看完整行程")}
+  groups.forEach{group->val trips=group.optJSONArray("trips")?.objects().orEmpty();if(trips.size>=2){
+   key(group.safeText("id")){CombinedJourneyCard(group){error="";detail=group}}
   }}
  }
  if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
@@ -267,6 +265,10 @@ internal fun combinedTripSummary(rows:List<JSONObject>):JSONObject{
 }
 
 @Composable internal fun CombinedTripsPage(api:Api,carId:Any,onClose:()->Unit){
+ // Keep this route and its children in stable fullscreen windows, independent of the activity overlay list.
+ CompositionLocalProvider(LocalSceneOverlayHost provides null){key(api.localScope(carId)){CombinedTripsWindow(api,carId,onClose)}}
+}
+@Composable private fun CombinedTripsWindow(api:Api,carId:Any,onClose:()->Unit){
  val scope=rememberCoroutineScope();var rows by remember(carId){mutableStateOf(emptyList<JSONObject>())};var page by remember(carId){mutableIntStateOf(1)};var busy by remember{mutableStateOf(false)};var more by remember{mutableStateOf(true)};var issue by remember{mutableStateOf("")}
  suspend fun load(){if(busy||!more)return;busy=true;issue="";try{val spec=recordReadSpec(carId,false,page,"desc","","all","",-1,null);val response=api.call(spec.path,spec.body);val batch=recordRows(response)?.objects()?:error("历史行程格式无效");rows=(rows+batch).distinctBy(::combinedTripId);more=batch.size>=20&&energyPageHasMore(response,batch.size,page*20);page++}catch(e:CancellationException){throw e}catch(_:Exception){issue="行程读取失败，请重试"}finally{busy=false}}
  LaunchedEffect(carId){load()}
@@ -276,5 +278,37 @@ internal fun combinedTripSummary(rows:List<JSONObject>):JSONObject{
   if(busy)FlowLoading(label="正在读取行程…")
   if(issue.isNotBlank())Text(issue,color=MaterialTheme.colorScheme.error)
   if(more)CinemaOutlineButton({scope.launch{load()}},Modifier.fillMaxWidth(),enabled=!busy){Text(if(issue.isNotBlank())"重试"else"检查更早的行程")}
+ }
+}
+
+@Composable private fun CombinedJourneyCard(group:JSONObject,onOpen:()->Unit){
+ val trips=group.optJSONArray("trips")?.objects().orEmpty()
+ val summary=remember(group.toString()){combinedTripSummary(trips)}
+ Panel{
+  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){
+   Column(Modifier.weight(1f),verticalArrangement=Arrangement.spacedBy(4.dp)){
+    Text(prettyTime(summary.safeText("tripStartTime")),style=UiType.label,color=ink)
+    Text("${trips.size} 段行程 · "+if(group.optBoolean("automatic"))"服务区自动聚合"else"手动组合",style=UiType.metadata,color=muted)
+   }
+   Icon(Icons.Outlined.Route,null,tint=accent,modifier=Modifier.size(24.dp))
+  }
+  val view=LocalView.current;var visible by remember{mutableStateOf(false)}
+  Box(Modifier.fillMaxWidth().height(200.dp).clip(RoundedCornerShape(16.dp)).onGloballyPositioned{coordinates->val rect=coordinates.boundsInWindow();visible=rect.bottom>0&&rect.top<view.height}){
+   if(visible)RouteTrackMap(summary,height=176.dp,interactive=false)
+   else TripRouteThumbnail(summary,Modifier.fillMaxSize())
+   Box(Modifier.matchParentSize().clickable(onClick=onOpen))
+  }
+  Column(verticalArrangement=Arrangement.spacedBy(8.dp)){
+   RoutePoint(privateAddress(summary.safeText("startLocation",summary.safeText("startAddress","出发地"))),androidx.compose.ui.graphics.Color(0xFF31C581))
+   RoutePoint(privateAddress(summary.safeText("endLocation",summary.safeText("endAddress","目的地"))),accent)
+  }
+  HorizontalDivider(color=glassEdge)
+  Row(Modifier.fillMaxWidth(),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+   Column(Modifier.weight(1f)){Text(numberText(tripDistance(summary))+" km",style=UiType.label,color=ink);Text("全程里程",style=UiType.metadata,color=muted)}
+   Column(Modifier.weight(1f)){Text(tripDurationText(summary),style=UiType.label,color=ink);Text("驾驶时间",style=UiType.metadata,color=muted)}
+  }
+  Text("总耗电 "+numberText(summary.number("totalPowerConsumption"))+" kWh · 平均 "+numberText(summary.number("tripEnergyConsumption"))+" kWh/100km",style=UiType.metadata,color=accent)
+  Text("全程 "+durationText(((summary.number("elapsedMinutes")?:0.0)*60000).toLong())+" · 休息 "+durationText(((summary.number("stopMinutes")?:0.0)*60000).toLong()),style=UiType.metadata,color=muted)
+  CinemaTonalButton(onOpen,Modifier.fillMaxWidth()){Text("查看完整行程");Icon(Icons.Outlined.ChevronRight,null,Modifier.size(18.dp))}
  }
 }

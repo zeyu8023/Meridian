@@ -20,8 +20,8 @@ android {
         minSdk = 26
         targetSdk = 35
         testInstrumentationRunner = "app.meridian.mobile.VisualInspection"
-        versionCode = 82
-        versionName = "0.82.0"
+        versionCode = 83
+        versionName = "0.83.0"
     }
 
     signingConfigs.getByName("debug") {

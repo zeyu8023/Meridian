@@ -27,9 +27,32 @@ internal fun orderedCombinedTrips(rows:List<JSONObject>):List<JSONObject>{
  require(sorted.zipWithNext().all{combinedTripTime(it.first,true)!!<=combinedTripTime(it.second)!!}){"行程时间重叠，不能组合"}
  return sorted
 }
+internal fun manualTripOptions(history:List<JSONObject>)=history.filter{combinedTripId(it)!=null}.distinctBy(::combinedTripId).sortedByDescending{combinedTripTime(it)?:Long.MIN_VALUE}
+internal fun serviceAreaStop(a:JSONObject,b:JSONObject):Boolean{
+ fun names(j:JSONObject,end:Boolean)=listOf(if(end)"endLocation"else"startLocation",if(end)"endAddress"else"startAddress",if(end)"endLocationName"else"startLocationName").mapNotNull{j.optString(it).takeIf{v->v.isNotBlank()&&v!="null"}}
+ fun stations(values:List<String>)=values.mapNotNull{raw->
+  if(!raw.contains("服务区")||raw.contains("服务区外")||raw.contains("服务区出口")||raw.contains("服务区入口")||raw.contains("管理处")||raw.contains("管理所")||raw.contains("公司"))return@mapNotNull null
+  if(raw.contains("附近")&&!Regex("高速|[GS]\\d{1,4}").containsMatchIn(raw))return@mapNotNull null
+  Regex("[\\p{IsHan}A-Za-z0-9]{2,24}服务区").find(raw)?.value?.substringBefore("服务区")?.takeLast(2)
+ }.toSet()
+ return stations(names(a,true)).intersect(stations(names(b,false))).isNotEmpty()
+}
+internal fun revalidateAutomaticGroups(source:JSONObject):JSONObject{
+ val result=JSONObject(source.toString())
+ source.keys().asSequence().toList().forEach{id->val group=source.optJSONObject(id)?:return@forEach
+  if(group.optBoolean("automatic")){
+   val trips=group.optJSONArray("trips")?.objects().orEmpty()
+   if(trips.size<2||trips.zipWithNext().any{!recommendCombinedTrips(it.first,it.second)}){
+    result.remove(id)
+    automaticTripChains(trips).forEachIndexed{i,chain->val newId="$id-service-$i";result.put(newId,JSONObject().put("id",newId).put("automatic",true).put("created",combinedTripTime(chain.last(),true)).put("trips",JSONArray(chain)))}
+   }
+  }
+ }
+ return result
+}
 internal fun recommendCombinedTrips(a:JSONObject,b:JSONObject):Boolean{
  val end=combinedTripTime(a,true)?:return false;val start=combinedTripTime(b)?:return false
- if(start-end !in 0..3600000L)return false
+ if(start-end !in 0..3600000L||!serviceAreaStop(a,b))return false
  val lat1=a.number("tripEndLatitude")?:return false;val lon1=a.number("tripEndLongitude")?:return false
  val lat2=b.number("tripStartLatitude")?:return false;val lon2=b.number("tripStartLongitude")?:return false
  if(lat1 !in -90.0..90.0||lat2 !in -90.0..90.0||lon1 !in -180.0..180.0||lon2 !in -180.0..180.0||(lat1==0.0&&lon1==0.0)||(lat2==0.0&&lon2==0.0))return false
@@ -77,8 +100,14 @@ internal fun combinedTripSummary(rows:List<JSONObject>):JSONObject{
  var archive by remember(key){mutableStateOf(JSONObject())};var loaded by remember(key){mutableStateOf(false)}
  var editor by remember(key){mutableStateOf<List<JSONObject>?>(null)};var chosen by remember(key){mutableStateOf(setOf<String>())}
  var detail by remember(key){mutableStateOf<JSONObject?>(null)};var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf("")}
+ var historyRows by remember(key){mutableStateOf(emptyList<JSONObject>())};var historyPage by remember(key){mutableIntStateOf(1)};var historyMore by remember(key){mutableStateOf(true)};var historyBusy by remember(key){mutableStateOf(false)};var historyError by remember(key){mutableStateOf("")}
+ suspend fun loadManualHistory(){
+  if(historyBusy||!historyMore)return
+  historyBusy=true;historyError=""
+  try{val spec=recordReadSpec(carId,false,historyPage,"desc","","all","",-1,null);val response=api.call(spec.path,spec.body);val batch=recordRows(response)?.objects()?:error("历史行程读取失败");historyRows=(historyRows+batch).distinctBy(::combinedTripId);historyMore=batch.size>=20&&energyPageHasMore(response,batch.size,historyPage*20);historyPage++}catch(e:CancellationException){throw e}catch(_:Exception){historyError="历史行程读取失败，请重试"}finally{historyBusy=false}
+ }
  var dissolve by remember{mutableStateOf<String?>(null)}
- LaunchedEffect(key){archive=withContext(Dispatchers.IO){DeviceData.read(key)};loaded=true}
+ LaunchedEffect(key){archive=withContext(Dispatchers.IO){synchronized(DeviceData){val old=DeviceData.read(key);val next=revalidateAutomaticGroups(old);if(next.toString()!=old.toString())DeviceData.write(key,next);next}};loaded=true}
  LaunchedEffect(key,loaded,rows.joinToString(","){combinedTripId(it)+":"+it.optString("tripEndTime")}){
   if(!loaded||rows.isEmpty())return@LaunchedEffect
   busy=true;error=""
@@ -98,7 +127,7 @@ internal fun combinedTripSummary(rows:List<JSONObject>):JSONObject{
    val candidates=sorted.zipWithNext().filter{(a,b)->val t=combinedTripTime(a,true);val u=combinedTripTime(b);t!=null&&u!=null&&u-t in 0..3600000L}.flatMap{listOf(it.first,it.second)}.mapNotNull(::combinedTripId).toSet()
    val full=sorted.map{row->if(combinedTripId(row) !in candidates)row else cached[combinedTripId(row)]?:api.call("/car/trip/getDetail",JSONObject().put("tripId",combinedTripId(row))).optJSONObject("data")?.let{d->JSONObject(row.toString()).apply{d.keys().forEach{k->put(k,d.get(k))}}}?:error("部分行程详情读取失败，请重试")}
    archive=withContext(Dispatchers.IO){synchronized(DeviceData){
-    val next=DeviceData.read(key);val ignored=DeviceData.read(key+":ignored").keys().asSequence().toSet()
+    val next=revalidateAutomaticGroups(DeviceData.read(key));val ignored=DeviceData.read(key+":ignored").keys().asSequence().toSet()
     automaticTripChains(full,ignored).forEach{chain->
      val ids=chain.mapNotNull(::combinedTripId).toSet()
      val old=next.keys().asSequence().filter{g->next.optJSONObject(g)?.optJSONArray("trips")?.objects().orEmpty().any{combinedTripId(it) in ids}}.toList()
@@ -117,7 +146,8 @@ internal fun combinedTripSummary(rows:List<JSONObject>):JSONObject{
  val available=rows.filter{combinedTripId(it)!=null&&combinedTripId(it) !in used}.distinctBy{combinedTripId(it)}.sortedBy{combinedTripTime(it)?:Long.MAX_VALUE}
 
  if(loaded){
-  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("自动聚合行程",style=UiType.label,modifier=Modifier.weight(1f));CinemaTonalButton({chosen=emptySet();editor=available},enabled=available.size>=2&&!busy){Icon(Icons.Outlined.Add,null,Modifier.size(18.dp));Text("手动调整")}}
+  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("自动聚合行程",style=UiType.label,modifier=Modifier.weight(1f));CinemaTonalButton({chosen=emptySet();editor=emptyList();scope.launch{loadManualHistory()}},enabled=!busy){Icon(Icons.Outlined.Add,null,Modifier.size(18.dp));Text("手动调整")}}
+  Text("仅对同一服务区休息自动聚合；地址无法确认时保留独立行程。",style=UiType.metadata,color=muted)
   groups.filter{group->group.optJSONArray("trips")?.objects().orEmpty().any{combinedTripId(it) in rows.mapNotNull(::combinedTripId)}}.forEach{group->val trips=group.optJSONArray("trips")?.objects().orEmpty();if(trips.size>=2)Panel{
    SectionTitle("${trips.size} 段 · 组合行程",Icons.Outlined.Route)
    val summary=combinedTripSummary(trips)
@@ -132,9 +162,14 @@ internal fun combinedTripSummary(rows:List<JSONObject>):JSONObject{
  }
  if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
  if(busy)FlowLoading(label="正在识别连续出行并整合行程数据…")
- editor?.let{options->FullscreenDataPage("组合行程",{if(!busy)editor=null}){
-  Panel{SectionTitle("把短暂停留串成一次出发",Icons.Outlined.Route);Text("仅组合当前已加载的记录；需要更多行程时先翻页。组合保存在本机，不改变原始记录和统计。",style=UiType.metadata,color=muted)}
-  options.forEach{trip->val id=combinedTripId(trip)?:return@forEach;Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Checkbox(id in chosen,{if(!busy)chosen=if(it)chosen+id else chosen-id},enabled=!busy);Box(Modifier.weight(1f)){TripTimelineCard(trip,false){if(!busy)chosen=if(id in chosen)chosen-id else chosen+id}}}}
+ editor?.let{
+ val options=manualTripOptions(historyRows)
+ FullscreenDataPage("组合行程",{if(!busy)editor=null}){
+  Panel{SectionTitle("把短暂停留串成一次出发",Icons.Outlined.Route);Text("可从全部历史中加载更早的行程，选择会跨批次保留。手动组合不要求服务区；已聚合记录也可以重新选择，重组后保留未选中的原始行程。",style=UiType.metadata,color=muted)}
+  options.forEachIndexed{index,trip->if(index==0||prettyTime(trip.safeText("tripStartTime")).take(10)!=prettyTime(options[index-1].safeText("tripStartTime")).take(10))Text(prettyTime(trip.safeText("tripStartTime")).take(10),style=UiType.metadata,color=muted);val id=combinedTripId(trip)?:return@forEachIndexed;Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Checkbox(id in chosen,{if(!busy)chosen=if(it)chosen+id else chosen-id},enabled=!busy);Box(Modifier.weight(1f)){TripTimelineCard(trip,false){if(!busy)chosen=if(id in chosen)chosen-id else chosen+id}}}}
+  if(historyBusy)FlowLoading(label="正在读取历史行程…")
+  if(historyError.isNotBlank())Text(historyError,color=MaterialTheme.colorScheme.error)
+  if(historyMore)CinemaOutlineButton({scope.launch{loadManualHistory()}},Modifier.fillMaxWidth(),enabled=!historyBusy&&!busy){Text(if(historyError.isNotBlank())"重试读取"else"加载更早行程 · 已选 ${chosen.size} 段")}
   val selected=options.filter{combinedTripId(it) in chosen}
   val preview=runCatching{val indices=options.indices.filter{combinedTripId(options[it]) in chosen};require(indices.size>=2&&indices.last()-indices.first()+1==indices.size){"请选择连续的行程，避免遗漏中间路段"};combinedTripSummary(selected)}
   preview.getOrNull()?.let{Panel{Text("${selected.size} 段 · "+numberText(tripDistance(it))+" km",style=UiType.label);Text("全程 "+numberText(it.number("elapsedMinutes"))+" 分钟 · 停留 "+numberText(it.number("stopMinutes"))+" 分钟",style=UiType.metadata,color=muted)}}
@@ -144,7 +179,7 @@ internal fun combinedTripSummary(rows:List<JSONObject>):JSONObject{
    val full=orderedCombinedTrips(selected).map{row->api.call("/car/trip/getDetail",JSONObject().put("tripId",combinedTripId(row))).optJSONObject("data")?.let{value->JSONObject(row.toString()).apply{value.keys().forEach{k->put(k,value.get(k))}}}?:error("行程详情读取失败")}
    orderedCombinedTrips(full)
    val id=java.util.UUID.randomUUID().toString();val group=JSONObject().put("id",id).put("created",System.currentTimeMillis()).put("trips",JSONArray(full))
-   archive=withContext(Dispatchers.IO){synchronized(DeviceData){val next=DeviceData.read(key);val existing=next.keys().asSequence().flatMap{next.optJSONObject(it)?.optJSONArray("trips")?.objects().orEmpty().asSequence()}.mapNotNull(::combinedTripId).toSet();check(full.none{combinedTripId(it) in existing}){"已有行程被组合，请重新打开后选择"};next.put(id,group);DeviceData.write(key,next);JSONObject(next.toString())}}
+   archive=withContext(Dispatchers.IO){synchronized(DeviceData){val next=DeviceData.read(key);val ids=full.mapNotNull(::combinedTripId).toSet();val overlaps=next.keys().asSequence().filter{g->next.optJSONObject(g)?.optJSONArray("trips")?.objects().orEmpty().any{combinedTripId(it) in ids}}.toList();overlaps.forEach{g->next.remove(g)};next.put(id,group);DeviceData.write(key,next);JSONObject(next.toString())}}
    editor=null;detail=group
   }catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"组合保存失败，请重试"}finally{busy=false}}},Modifier.fillMaxWidth(),enabled=preview.isSuccess&&!busy){Text(if(busy)"正在保存…" else "确认组合 ${chosen.size} 段行程")}
  }}

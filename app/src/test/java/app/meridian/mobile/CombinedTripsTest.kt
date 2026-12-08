@@ -8,4 +8,27 @@ class CombinedTripsTest{
  @Test fun missingEnergyNotZero(){val a=row(1,"08:00","09:00",100.0,10.0);val b=row(2,"09:20","10:20",50.0,10.0);b.remove("totalPowerConsumption");assertFalse(combinedTripSummary(listOf(a,b)).has("tripEnergyConsumption"))}
  @Test(expected=IllegalArgumentException::class) fun overlappingRejected(){combinedTripSummary(listOf(row(1,"08:00","09:00",1.0,1.0),row(2,"08:30","10:00",1.0,1.0)))}
  @Test fun recommendationNeedsCoordinatesAndShortStop(){val a=row(1,"08:00","09:00",1.0,1.0);val b=row(2,"09:20","10:20",1.0,1.0);assertFalse(recommendCombinedTrips(a,b));a.put("tripEndLatitude",30.0).put("tripEndLongitude",120.0);b.put("tripStartLatitude",30.001).put("tripStartLongitude",120.0);assertTrue(recommendCombinedTrips(a,b));b.put("tripStartLatitude",31.0);assertFalse(recommendCombinedTrips(a,b))}
+ @Test fun automaticallyChainsThreeSegmentsAndHonorsUnmerge(){
+  val a=row(1,"08:00","09:00",100.0,10.0);val b=row(2,"09:20","10:20",50.0,10.0);val c=row(3,"10:30","11:30",30.0,5.0)
+  listOf(a,b,c).forEach{it.put("tripStartLatitude",30.0).put("tripStartLongitude",120.0).put("tripEndLatitude",30.0).put("tripEndLongitude",120.0)}
+  assertEquals(3,automaticTripChains(listOf(c,a,b)).single().size)
+  assertEquals(2,automaticTripChains(listOf(a,b,c),setOf(combinedTripPair(a,b))).single().size)
+ }
+ @Test fun distributionWeightedByEnergyAndScoresByTime(){
+  val a=row(1,"08:00","09:00",100.0,10.0);val b=row(2,"09:20","10:20",50.0,30.0)
+  a.put("energyPerformance",org.json.JSONArray().put(JSONObject().put("item","驱动").put("score",80)).put(JSONObject().put("item","空调").put("score",20)))
+  b.put("energyPerformance",org.json.JSONArray().put(JSONObject().put("item","驱动").put("score",40)).put(JSONObject().put("item","空调").put("score",60)))
+  val result=combinedTripSummary(listOf(a,b));val chart=performance(result.opt("energyPerformance")).toMap()
+  assertEquals(50.0,chart.getValue("驱动"),0.001);assertEquals(50.0,chart.getValue("空调"),0.001)
+  assertEquals(2,result.getJSONArray("tracks").length())
+ }
+ @Test fun fallbackEnergyUsesDistanceInsteadOfAverageRates(){val a=row(1,"08:00","09:00",100.0,10.0);val b=row(2,"09:20","10:20",50.0,10.0);a.remove("totalPowerConsumption");a.put("tripEnergyConsumption",10);assertEquals(20.0,combinedTripSummary(listOf(a,b)).getDouble("totalPowerConsumption"),0.001)}
+ @Test fun combinedShareKeepsTotalsButProtectsNestedLocations(){
+  val a=row(1,"08:00","09:00",100.0,10.0).put("startLocation","杭州市详细地址");val b=row(2,"09:20","10:20",50.0,10.0).put("endLocation","南京市详细地址")
+  val data=combinedTripSummary(listOf(a,b))
+  val hidden=prepareShareSnapshot(data,null,SharePrivacy(true,true,true)).data
+  assertFalse(hidden.has("tracks"));assertEquals(140.0,hidden.getDouble("elapsedMinutes"),0.001);assertEquals(150.0,hidden.getDouble("mileageKm"),0.001)
+  val partial=prepareShareSnapshot(data,null,SharePrivacy(true,false,true)).data
+  assertFalse(partial.getJSONArray("tracks").toString().contains("详细地址"));assertFalse(partial.getJSONArray("tracks").toString().contains("08:00"))
+ }
 }

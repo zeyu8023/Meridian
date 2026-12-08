@@ -37,18 +37,38 @@ internal fun recommendCombinedTrips(a:JSONObject,b:JSONObject):Boolean{
  val h=sin(dLat/2).pow(2)+cos(Math.toRadians(lat1))*cos(Math.toRadians(lat2))*sin(dLon/2).pow(2)
  return 6371000*2*asin(sqrt(h.coerceIn(0.0,1.0)))<=500
 }
+internal fun automaticTripChains(rows:List<JSONObject>,ignored:Set<String> = emptySet()):List<List<JSONObject>>{
+ val sorted=rows.filter{combinedTripId(it)!=null&&combinedTripTime(it)!=null&&combinedTripTime(it,true)!=null}.distinctBy(::combinedTripId).sortedBy{combinedTripTime(it)}
+ val chains=mutableListOf<MutableList<JSONObject>>()
+ sorted.forEach{row->val previous=chains.lastOrNull()?.lastOrNull();if(previous!=null&&combinedTripPair(previous,row) !in ignored&&recommendCombinedTrips(previous,row))chains.last().add(row)else chains.add(mutableListOf(row))}
+ return chains.filter{it.size>=2}
+}
+internal fun combinedTripPair(a:JSONObject,b:JSONObject)=combinedTripId(a)+"/"+combinedTripId(b)
 internal fun combinedTripSummary(rows:List<JSONObject>):JSONObject{
- val s=orderedCombinedTrips(rows);val result=JSONObject().put("tripStartTime",s.first().optString("tripStartTime")).put("tripEndTime",s.last().optString("tripEndTime"))
- for(k in listOf("startLocation","startAddress"))if(s.first().has(k))result.put(k,s.first().opt(k))
- for(k in listOf("endLocation","endAddress"))if(s.last().has(k))result.put(k,s.last().opt(k))
- fun sum(key:String,read:(JSONObject)->Double?){val values=s.map(read);if(values.all{it!=null})result.put(key,values.filterNotNull().sum())}
- sum("mileageKm",::tripDistance);sum("durationMinutes",::tripDuration);sum("totalPowerConsumption"){it.number("totalPowerConsumption")}
- val km=result.number("mileageKm");val minutes=result.number("durationMinutes");val energy=result.number("totalPowerConsumption")
- if(km!=null&&km>0&&energy!=null)result.put("tripEnergyConsumption",energy/km*100)
+ val s=orderedCombinedTrips(rows);val result=JSONObject().put("combinedTrip",true).put("segmentCount",s.size).put("tracks",JSONArray(s)).put("tripStartTime",s.first().optString("tripStartTime")).put("tripEndTime",s.last().optString("tripEndTime"))
+ for(k in listOf("startLocation","startAddress","startRemainingRange","tripStartLatitude","tripStartLongitude"))if(s.first().has(k))result.put(k,s.first().opt(k))
+ for(k in listOf("endLocation","endAddress","endRemainingRange","tripEndLatitude","tripEndLongitude"))if(s.last().has(k))result.put(k,s.last().opt(k))
+ fun sum(key:String,read:(JSONObject)->Double?){val values=s.map(read);if(values.all{it!=null&&it>=0})result.put(key,values.filterNotNull().sum())}
+ sum("mileageKm",::tripDistance);sum("durationMinutes",::tripDuration)
+ fun energy(j:JSONObject)=j.number("totalPowerConsumption")?:j.number("tripEnergyConsumption")?.let{rate->tripDistance(j)?.let{km->rate*km/100}}
+ sum("totalPowerConsumption",::energy)
+ if(result.has("totalPowerConsumption")&&s.any{it.number("totalPowerConsumption")==null})result.put("energyCalculated",true)
+ for(k in listOf("idlePowerConsumption","consumedRange","noaMileage","lccMileage","assistedDrivingMileage"))sum(k){it.number(k)}
+ val km=result.number("mileageKm");val minutes=result.number("durationMinutes");val total=result.number("totalPowerConsumption")
+ if(km!=null&&km>0&&total!=null)result.put("tripEnergyConsumption",total/km*100)
  if(km!=null&&minutes!=null&&minutes>0)result.put("avgSpeed",km/minutes*60)
  if(s.all{it.number("maxSpeed")!=null})result.put("maxSpeed",s.maxOf{it.number("maxSpeed")!!})
  result.put("elapsedMinutes",(combinedTripTime(s.last(),true)!!-combinedTripTime(s.first())!!)/60000.0)
  result.put("stopMinutes",s.zipWithNext().sumOf{(combinedTripTime(it.second)!!-combinedTripTime(it.first,true)!!)/60000.0})
+ // Backend category scores are proportions: weight energy by kWh, driving scores by driving time.
+ fun weighted(field:String,weights:List<Double?>){
+  val values=s.map{performance(it.opt(field)).toMap()};val names=values.flatMap{it.keys}.distinct()
+  if(names.isEmpty()||values.any{it.isEmpty()||it.values.any{v->v<0}||(field=="energyPerformance"&&it.values.sum()<=0)}||weights.any{it==null||it<0}||weights.filterNotNull().sum()<=0)return
+  val denominator=weights.filterNotNull().sum()
+  if(names.any{name->values.any{name !in it}})return
+  result.put(field,JSONArray(names.map{name->JSONObject().put("item",name).put("score",values.indices.sumOf{i->(if(field=="energyPerformance")values[i].getValue(name)/values[i].values.sum().takeIf{it>0}!!*100 else values[i].getValue(name))*weights[i]!!}/denominator)}))
+ }
+ weighted("energyPerformance",s.map(::energy));weighted("drivingPerformance",s.map(::tripDuration))
  return result
 }
 
@@ -59,24 +79,59 @@ internal fun combinedTripSummary(rows:List<JSONObject>):JSONObject{
  var detail by remember(key){mutableStateOf<JSONObject?>(null)};var busy by remember{mutableStateOf(false)};var error by remember{mutableStateOf("")}
  var dissolve by remember{mutableStateOf<String?>(null)}
  LaunchedEffect(key){archive=withContext(Dispatchers.IO){DeviceData.read(key)};loaded=true}
+ LaunchedEffect(key,loaded,rows.joinToString(","){combinedTripId(it)+":"+it.optString("tripEndTime")}){
+  if(!loaded||rows.isEmpty())return@LaunchedEffect
+  busy=true;error=""
+  try{
+   val dates=rows.mapNotNull{combinedTripTime(it)?.let{t->Instant.ofEpochMilli(t).atZone(ZoneId.of("Asia/Shanghai")).toLocalDate()}}
+   if(dates.isEmpty())return@LaunchedEffect
+   val history=mutableListOf<JSONObject>();var page=1
+   while(true){
+    val spec=recordReadSpec(carId,false,page,"asc","","all","",-1,dates.min().minusDays(1) to dates.max().plusDays(1))
+    val response=api.call(spec.path,spec.body);val batch=recordRows(response)?.objects()?:error("自动聚合读取失败")
+    history.addAll(batch)
+    if(batch.size<20||!energyPageHasMore(response,batch.size,page*20))break
+    check(page<100){"行程数量较多，请缩小日期范围后自动聚合"};page++
+   }
+   val sorted=history.distinctBy(::combinedTripId).sortedBy{combinedTripTime(it)?:Long.MAX_VALUE}
+   val cached=archive.keys().asSequence().flatMap{archive.optJSONObject(it)?.optJSONArray("trips")?.objects().orEmpty().asSequence()}.associateBy(::combinedTripId)
+   val candidates=sorted.zipWithNext().filter{(a,b)->val t=combinedTripTime(a,true);val u=combinedTripTime(b);t!=null&&u!=null&&u-t in 0..3600000L}.flatMap{listOf(it.first,it.second)}.mapNotNull(::combinedTripId).toSet()
+   val full=sorted.map{row->if(combinedTripId(row) !in candidates)row else cached[combinedTripId(row)]?:api.call("/car/trip/getDetail",JSONObject().put("tripId",combinedTripId(row))).optJSONObject("data")?.let{d->JSONObject(row.toString()).apply{d.keys().forEach{k->put(k,d.get(k))}}}?:error("部分行程详情读取失败，请重试")}
+   archive=withContext(Dispatchers.IO){synchronized(DeviceData){
+    val next=DeviceData.read(key);val ignored=DeviceData.read(key+":ignored").keys().asSequence().toSet()
+    automaticTripChains(full,ignored).forEach{chain->
+     val ids=chain.mapNotNull(::combinedTripId).toSet()
+     val old=next.keys().asSequence().filter{g->next.optJSONObject(g)?.optJSONArray("trips")?.objects().orEmpty().any{combinedTripId(it) in ids}}.toList()
+     val members=(old.flatMap{next.optJSONObject(it)?.optJSONArray("trips")?.objects().orEmpty()}+chain).associateBy(::combinedTripId).values.toList()
+     val ordered=orderedCombinedTrips(members)
+     old.forEach{next.remove(it)}
+     val id="auto-"+java.security.MessageDigest.getInstance("SHA-256").digest(ordered.mapNotNull(::combinedTripId).joinToString(",").toByteArray()).take(12).joinToString(""){"%02x".format(it.toInt() and 255)}
+     next.put(id,JSONObject().put("id",id).put("automatic",true).put("created",combinedTripTime(ordered.last(),true)).put("trips",JSONArray(ordered)))
+    }
+    DeviceData.write(key,next);JSONObject(next.toString())
+   }}
+  }catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"自动聚合暂未完成，请重新进入行程页重试"}finally{busy=false}
+ }
  val groups=archive.keys().asSequence().mapNotNull{archive.optJSONObject(it)}.toList().sortedByDescending{it.optLong("created")}
  val used=groups.flatMap{it.optJSONArray("trips")?.objects().orEmpty().mapNotNull(::combinedTripId)}.toSet()
  val available=rows.filter{combinedTripId(it)!=null&&combinedTripId(it) !in used}.distinctBy{combinedTripId(it)}.sortedBy{combinedTripTime(it)?:Long.MAX_VALUE}
- val suggestion=available.zipWithNext().firstOrNull{recommendCombinedTrips(it.first,it.second)}
+
  if(loaded){
-  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("组合行程",style=UiType.label,modifier=Modifier.weight(1f));CinemaTonalButton({chosen=emptySet();editor=available},enabled=available.size>=2&&!busy){Icon(Icons.Outlined.Add,null,Modifier.size(18.dp));Text("多选组合")}}
-  if(suggestion!=null)Panel{SectionTitle("继续同一次出发",Icons.Outlined.Route);Text("两段行程停留不超过 60 分钟、衔接位置相距 500 米以内。",style=UiType.metadata,color=muted);CinemaTextButton({chosen=setOfNotNull(combinedTripId(suggestion.first),combinedTripId(suggestion.second));editor=available}){Text("预览组合建议")}}
+  Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Text("自动聚合行程",style=UiType.label,modifier=Modifier.weight(1f));CinemaTonalButton({chosen=emptySet();editor=available},enabled=available.size>=2&&!busy){Icon(Icons.Outlined.Add,null,Modifier.size(18.dp));Text("手动调整")}}
   groups.filter{group->group.optJSONArray("trips")?.objects().orEmpty().any{combinedTripId(it) in rows.mapNotNull(::combinedTripId)}}.forEach{group->val trips=group.optJSONArray("trips")?.objects().orEmpty();if(trips.size>=2)Panel{
    SectionTitle("${trips.size} 段 · 组合行程",Icons.Outlined.Route)
    val summary=combinedTripSummary(trips)
    Text(prettyTime(summary.safeText("tripStartTime")),style=UiType.metadata,color=muted)
    Text(privateAddress(summary.safeText("startLocation",summary.safeText("startAddress","出发地")))+" → "+privateAddress(summary.safeText("endLocation",summary.safeText("endAddress","目的地"))),style=UiType.label)
    Text(numberText(tripDistance(summary))+" km · 驾驶 "+tripDurationText(summary)+" · 停留 "+numberText(summary.number("stopMinutes"))+" 分钟",style=UiType.metadata,color=muted)
-   CinemaTextButton({detail=group}){Text("展开出行时间线")}
+   HorizontalDivider(color=glassEdge)
+   Text("总耗电 "+numberText(summary.number("totalPowerConsumption"))+" kWh · 平均 "+numberText(summary.number("tripEnergyConsumption"))+" kWh/100km",style=UiType.metadata,color=accent)
+   Text("总时间 "+durationText(((summary.number("elapsedMinutes")?:0.0)*60000).toLong())+" · 含休息",style=UiType.metadata,color=muted)
+   CinemaTextButton({detail=group}){Text("查看完整行程")}
   }}
  }
  if(error.isNotBlank())Text(error,color=MaterialTheme.colorScheme.error)
- if(busy)FlowLoading(label="正在读取各段详情并保存组合…")
+ if(busy)FlowLoading(label="正在识别连续出行并整合行程数据…")
  editor?.let{options->FullscreenDataPage("组合行程",{if(!busy)editor=null}){
   Panel{SectionTitle("把短暂停留串成一次出发",Icons.Outlined.Route);Text("仅组合当前已加载的记录；需要更多行程时先翻页。组合保存在本机，不改变原始记录和统计。",style=UiType.metadata,color=muted)}
   options.forEach{trip->val id=combinedTripId(trip)?:return@forEach;Row(Modifier.fillMaxWidth(),verticalAlignment=Alignment.CenterVertically){Checkbox(id in chosen,{if(!busy)chosen=if(it)chosen+id else chosen-id},enabled=!busy);Box(Modifier.weight(1f)){TripTimelineCard(trip,false){if(!busy)chosen=if(id in chosen)chosen-id else chosen+id}}}}
@@ -94,15 +149,44 @@ internal fun combinedTripSummary(rows:List<JSONObject>):JSONObject{
   }catch(e:CancellationException){throw e}catch(e:Exception){error=e.message?:"组合保存失败，请重试"}finally{busy=false}}},Modifier.fillMaxWidth(),enabled=preview.isSuccess&&!busy){Text(if(busy)"正在保存…" else "确认组合 ${chosen.size} 段行程")}
  }}
  detail?.let{group->val trips=group.getJSONArray("trips").objects();val summary=combinedTripSummary(trips);var segment by remember(group){mutableStateOf<JSONObject?>(null)};var share by remember(group){mutableStateOf(false)}
-  FullscreenDataPage("组合行程",{detail=null},action={QuietIconButton(Icons.Outlined.IosShare,"分享组合行程",{share=true})}){
-   Panel{SectionTitle("一次完整的出发",Icons.Outlined.Route);Text(numberText(tripDistance(summary))+" km",style=UiType.label);Text("驾驶 "+tripDurationText(summary)+" · 全程 "+numberText(summary.number("elapsedMinutes"))+" 分钟",style=UiType.metadata,color=muted);Text("总耗电 "+numberText(summary.number("totalPowerConsumption"))+" kWh · 平均 "+numberText(summary.number("tripEnergyConsumption"))+" kWh/100km",style=UiType.metadata,color=muted)}
-   trips.forEachIndexed{i,trip->if(i>0)Panel{SectionTitle("中途停留",Icons.Outlined.Schedule);Text(numberText((combinedTripTime(trip)!!-combinedTripTime(trips[i-1],true)!!)/60000.0)+" 分钟",style=UiType.label)};TripTimelineCard(trip,false){segment=trip}}
-   Text("各段地图和洞察可点击查看；缺失路段不补画。费用和报告仍按原始记录统计，不重复计入。",style=UiType.metadata,color=muted)
-   CinemaTextButton({dissolve=group.getString("id")}){Text("解除组合 · 保留所有原始行程")}
+  FullscreenDataPage("完整行程",{detail=null},action={QuietIconButton(Icons.Outlined.IosShare,"分享完整行程",{share=true})}){
+   Panel{
+    SectionTitle("一次完整的出发 · ${trips.size} 段",Icons.Outlined.Route)
+    Text(numberText(tripDistance(summary))+" km",style=MaterialTheme.typography.headlineLarge,color=ink)
+    Text(prettyTime(summary.safeText("tripStartTime"))+" — "+prettyTime(summary.safeText("tripEndTime")),style=UiType.metadata,color=muted)
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     DetailMetric("总时间",durationText(((summary.number("elapsedMinutes")?:0.0)*60000).toLong()),"含休息",Icons.Outlined.Schedule,Modifier.weight(1f))
+     DetailMetric("行驶时间",tripDurationText(summary),"只计驾驶",Icons.Outlined.Route,Modifier.weight(1f))
+    }
+    Text("中途休息 "+durationText(((summary.number("stopMinutes")?:0.0)*60000).toLong()),style=UiType.metadata,color=muted)
+   }
+   RouteTrackMap(summary,height=260.dp)
+   Panel{SectionTitle("全程能耗",Icons.Outlined.Bolt)
+    Row(Modifier.fillMaxWidth().height(IntrinsicSize.Max),horizontalArrangement=Arrangement.spacedBy(8.dp)){
+     DetailMetric(if(summary.optBoolean("energyCalculated"))"总耗电 · 换算"else"总耗电",numberText(summary.number("totalPowerConsumption")),"kWh",Icons.Outlined.Bolt,Modifier.weight(1f))
+     DetailMetric("平均能耗",numberText(summary.number("tripEnergyConsumption")),"kWh/100km",Icons.Outlined.Speed,Modifier.weight(1f))
+    }
+    val distribution=performance(summary.opt("energyPerformance"))
+    if(distribution.isNotEmpty())EnergyRing(distribution,numberText(summary.number("tripEnergyConsumption")),"kWh/100km")else Text("部分记录缺少能耗分布，暂不推算比例",style=UiType.metadata,color=muted)
+   }
+   Panel{SectionTitle("全程行程信息",Icons.Outlined.DirectionsCar)
+    listOf("平均速度" to (numberText(summary.number("avgSpeed"))+" km/h"),"最高速度" to (numberText(summary.number("maxSpeed"))+" km/h"),"怠速耗电" to (numberText(summary.number("idlePowerConsumption"))+" kWh"),"起止续航" to (numberText(summary.number("startRemainingRange"))+" → "+numberText(summary.number("endRemainingRange"))+" km")).forEach{(label,value)->Row(Modifier.fillMaxWidth().padding(vertical=8.dp),horizontalArrangement=Arrangement.SpaceBetween){Text(label,color=muted);Text(value,color=ink)}}
+    val scores=performance(summary.opt("drivingPerformance"));if(scores.isNotEmpty())DrivingRadar(scores)
+   }
+   Panel{SectionTitle("出发 · 停留 · 到达",Icons.Outlined.LocationOn)
+    Text(privateAddress(summary.safeText("startLocation",summary.safeText("startAddress","出发地"))),style=UiType.label)
+    trips.zipWithNext().forEach{(a,b)->HorizontalDivider(color=glassEdge);Text(privateAddress(a.safeText("endLocation",a.safeText("endAddress","中途停留")))+" · 休息 "+numberText((combinedTripTime(b)!!-combinedTripTime(a,true)!!)/60000.0)+" 分钟",style=UiType.metadata,color=muted)}
+    HorizontalDivider(color=glassEdge);Text(privateAddress(summary.safeText("endLocation",summary.safeText("endAddress","目的地"))),style=UiType.label)
+   }
+   var expanded by remember(group){mutableStateOf(false)}
+   CinemaTextButton({expanded=!expanded}){Text(if(expanded)"收起原始记录" else "查看原始记录与手记")}
+   if(expanded)trips.forEach{trip->TripTimelineCard(trip,false){segment=trip}}
+   Text("平均能耗按全程耗电 / 里程计算，平均速度按里程 / 行驶时间计算。停车期间未记录的耗电不补算。",style=UiType.metadata,color=muted)
+   CinemaTextButton({dissolve=group.getString("id")}){Text("这不是同一趟 · 解除聚合")}
   }
   segment?.let{TripDetailPage(api,it){segment=null}}
   if(share)TripSharePreview(summary,null,posterTheme(LocalPalette.current)){share=false}
  }
- dissolve?.let{id->AlertDialog(onDismissRequest={dissolve=null},title={Text("解除组合？")},text={Text("原始行程、手记和统计数据都会保留。")},confirmButton={TextButton({scope.launch{try{archive=withContext(Dispatchers.IO){synchronized(DeviceData){val next=DeviceData.read(key);next.remove(id);DeviceData.write(key,next);JSONObject(next.toString())}};detail=null;dissolve=null}catch(e:Exception){error="解除失败，请重试"}}}){Text("解除组合")}},dismissButton={TextButton({dissolve=null}){Text("取消")}})}
+ dissolve?.let{id->AlertDialog(onDismissRequest={dissolve=null},title={Text("解除组合？")},text={Text("原始行程、手记和统计数据都会保留。")},confirmButton={TextButton({scope.launch{try{archive=withContext(Dispatchers.IO){synchronized(DeviceData){val next=DeviceData.read(key);val ignored=DeviceData.read(key+":ignored");next.optJSONObject(id)?.optJSONArray("trips")?.objects().orEmpty().zipWithNext().forEach{(a,b)->ignored.put(combinedTripPair(a,b),true)};DeviceData.write(key+":ignored",ignored);next.remove(id);DeviceData.write(key,next);JSONObject(next.toString())}};detail=null;dissolve=null}catch(e:Exception){error="解除失败，请重试"}}}){Text("解除组合")}},dismissButton={TextButton({dissolve=null}){Text("取消")}})}
  return used
 }

@@ -27,8 +27,10 @@ data class ShareSnapshot(val data:JSONObject,val insight:JSONObject?)
 /** Prepare a separate export snapshot; never alter vehicle data or mask by drawing over text. */
 fun prepareShareSnapshot(original:JSONObject,insight:JSONObject?,privacy:SharePrivacy):ShareSnapshot{
  val data=JSONObject(original.toString())
- val allowed=setOf("tripStartTime","tripEndTime","startLocation","endLocation","startAddress","endAddress","startLocationName","endLocationName","track","locationTrack","points","tripStartLatitude","tripStartLongitude","tripEndLatitude","tripEndLongitude","mileageKm","drivingMileage","durationMinutes","drivingDuration","avgSpeed","maxSpeed","tripEnergyConsumption","totalPowerConsumption","startRemainingRange","endRemainingRange","consumptionAchievementRate")
+ val allowed=setOf("energyCalculated","combinedTrip","segmentCount","elapsedMinutes","stopMinutes","idlePowerConsumption","energyPerformance","tracks","tripStartTime","tripEndTime","startLocation","endLocation","startAddress","endAddress","startLocationName","endLocationName","track","locationTrack","points","tripStartLatitude","tripStartLongitude","tripEndLatitude","tripEndLongitude","mileageKm","drivingMileage","durationMinutes","drivingDuration","avgSpeed","maxSpeed","tripEnergyConsumption","totalPowerConsumption","startRemainingRange","endRemainingRange","consumptionAchievementRate")
  data.keys().asSequence().toList().filterNot{it in allowed}.forEach{data.remove(it)}
+ data.optJSONArray("tracks")?.let{tracks->data.put("tracks",org.json.JSONArray(tracks.objects().map{prepareShareSnapshot(it,null,privacy).data}))}
+ if(privacy.hideRoute)data.remove("tracks")
  if(privacy.hideAddresses){for(key in listOf("startLocation","startAddress","startLocationName"))data.put(key,"起点地址已隐藏");for(key in listOf("endLocation","endAddress","endLocationName"))data.put(key,"终点地址已隐藏")}
  if(privacy.hideRoute){for(key in listOf("track","locationTrack","points","tripStartLatitude","tripStartLongitude","tripEndLatitude","tripEndLongitude"))data.remove(key)}
  if(privacy.hideTime){data.put("tripStartTime",shareDate(data.safeText("tripStartTime")));data.put("tripEndTime","");data.remove("startTime");data.remove("endTime")}

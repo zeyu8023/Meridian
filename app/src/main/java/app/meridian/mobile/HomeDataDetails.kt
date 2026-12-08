@@ -16,14 +16,14 @@ import kotlinx.coroutines.*
 import org.json.*
 import java.time.LocalDate
 
-@Composable fun FullscreenDataPage(title:String,onClose:()->Unit,action:(@Composable ()->Unit)?=null,refreshing:Boolean=false,onRefresh:(()->Unit)?=null,lastSynced:Long=0,lazyContent:(androidx.compose.foundation.lazy.LazyListScope.()->Unit)?=null,content:@Composable ColumnScope.()->Unit){
+@Composable fun FullscreenDataPage(title:String,onClose:()->Unit,action:(@Composable ()->Unit)?=null,refreshing:Boolean=false,onRefresh:(()->Unit)?=null,lastSynced:Long=0,lazyContent:(androidx.compose.foundation.lazy.LazyListScope.()->Unit)?=null,floatingAction:(@Composable ()->Unit)?=null,content:@Composable ColumnScope.()->Unit){
  val (progress,close)=rememberPageMotion(onClose);val fullMotion=app.meridian.mobile.glass.LocalAppMotion.current.full
  WindowSafeDialog(close,DialogProperties(usePlatformDefaultWidth=false,decorFitsSystemWindows=false)){
   val view=LocalView.current;val dark=LocalPalette.current.dark;val background=LocalPalette.current.background[0]
   SideEffect{view.dialogWindow()?.let{prepareFullscreenWindow(it,view,dark);it.setBackgroundDrawable(ColorDrawable(android.graphics.Color.TRANSPARENT))}}
   CompositionLocalProvider(LocalControlBackdrop provides null,LocalPageMotionHandled provides true){
    PredictiveSceneFrame(onBack=onClose){
-    Box(Modifier.fillMaxSize().scenePresence(progress).background(Brush.verticalGradient(LocalPalette.current.background))){ImmersiveScrollingPage(title,close,action,refreshing,onRefresh,lastSynced,lazyContent,content)}
+    Box(Modifier.fillMaxSize().scenePresence(progress).background(Brush.verticalGradient(LocalPalette.current.background))){ImmersiveScrollingPage(title,close,action,refreshing,onRefresh,lastSynced,lazyContent,content);if(floatingAction!=null)Box(Modifier.align(Alignment.BottomCenter).fillMaxWidth().navigationBarsPadding().padding(horizontal=18.dp,vertical=12.dp)){floatingAction()}}
    }
   }
  }

@@ -27,6 +27,7 @@ data class ShareSnapshot(val data:JSONObject,val insight:JSONObject?)
 /** Prepare a separate export snapshot; never alter vehicle data or mask by drawing over text. */
 fun prepareShareSnapshot(original:JSONObject,insight:JSONObject?,privacy:SharePrivacy):ShareSnapshot{
  val data=JSONObject(original.toString())
+ tripRangeValue(original)?.let{data.put("startRemainingRange",it)};tripRangeValue(original,true)?.let{data.put("endRemainingRange",it)}
  val allowed=setOf("energyCalculated","combinedTrip","segmentCount","elapsedMinutes","stopMinutes","idlePowerConsumption","energyPerformance","tracks","tripStartTime","tripEndTime","startLocation","endLocation","startAddress","endAddress","startLocationName","endLocationName","track","locationTrack","points","tripStartLatitude","tripStartLongitude","tripEndLatitude","tripEndLongitude","mileageKm","drivingMileage","durationMinutes","drivingDuration","avgSpeed","maxSpeed","tripEnergyConsumption","totalPowerConsumption","startRemainingRange","endRemainingRange","consumptionAchievementRate")
  data.keys().asSequence().toList().filterNot{it in allowed}.forEach{data.remove(it)}
  data.optJSONArray("tracks")?.let{tracks->data.put("tracks",org.json.JSONArray(tracks.objects().map{prepareShareSnapshot(it,null,privacy).data}))}

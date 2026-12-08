@@ -48,4 +48,15 @@ class CombinedTripsTest{
   val selected=setOf(combinedTripId(newer));val options=manualTripOptions(listOf(newer,older,newer))
   assertEquals(listOf("2","1"),options.map(::combinedTripId));assertEquals(1,options.count{combinedTripId(it) in selected})
  }
+ @Test fun rangeSupportsNestedValuesAndDoesNotLoseKnownValuesToNull(){
+  val old=JSONObject().put("id",1).put("startRemainingRange",445)
+  val detail=JSONObject().put("startRemainingRange",JSONObject.NULL).put("track",JSONObject().put("endRemainingRange",JSONObject().put("value",437000).put("unit","m")))
+  val merged=mergeCombinedTripRecord(old,detail)
+  assertEquals(445.0,tripRangeValue(merged)!!,0.001);assertEquals(437.0,tripRangeValue(merged,true)!!,0.001)
+ }
+ @Test fun combinedRangeUsesFirstStartAndLastFinish(){
+  val a=row(1,"08:00","09:00",1.0,1.0).put("trip",JSONObject().put("startRemainingRange",445).put("endRemainingRange",440))
+  val b=row(2,"09:20","10:20",1.0,1.0).put("endRemainingRange",0)
+  val summary=combinedTripSummary(listOf(a,b));assertEquals(445.0,summary.getDouble("startRemainingRange"),0.001);assertEquals(0.0,summary.getDouble("endRemainingRange"),0.001)
+ }
 }
